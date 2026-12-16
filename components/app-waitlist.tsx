@@ -2,27 +2,14 @@
 
 import { useId, useState } from "react"
 import Link from "next/link"
-import {
-  ArrowRightIcon,
-  CheckIcon,
-  MonitorIcon,
-  SmartphoneIcon,
-} from "lucide-react"
+import { ArrowRightIcon, CheckIcon } from "lucide-react"
 import { joinWaitlist } from "@/actions/app-waitlist"
-import type { WaitlistPlatform } from "@/lib/app-waitlist"
 import styles from "./app-waitlist.module.css"
 
-export function AppWaitlist({
-  initialPlatform = "mac",
-  compact = false,
-}: {
-  initialPlatform?: WaitlistPlatform
-  compact?: boolean
-}) {
+// The native Mac app's waitlist. The iPhone app is on the App Store and has
+// its own download links (lib/app-download.ts).
+export function AppWaitlist({ compact = false }: { compact?: boolean }) {
   const id = useId()
-  const [platforms, setPlatforms] = useState<WaitlistPlatform[]>([
-    initialPlatform,
-  ])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const [joined, setJoined] = useState(false)
@@ -33,25 +20,17 @@ export function AppWaitlist({
       data-compact={compact}
       aria-labelledby={`${id}-title`}
     >
-      <span className={styles.eyebrow}>Mac + iPhone · Coming soon</span>
-      <h2 id={`${id}-title`}>Your bots. Closer at hand.</h2>
+      <span className={styles.eyebrow}>Mac · Coming soon</span>
+      <h2 id={`${id}-title`}>Krafty for Mac</h2>
       <p className={styles.description}>
-        A place on your Mac. A pocket-sized check-in. Be first to hear when
-        Krafty is ready for your device.
+        A native place for your bots on your Mac. Be first to hear when it’s
+        ready. Until then, Krafty works in any browser.
       </p>
       {joined ? (
         <div className={styles.success} role="status">
           <CheckIcon size={24} aria-hidden="true" />
           <h3>You’re on the list.</h3>
-          <p>
-            We’ll email you when Krafty for{" "}
-            {platforms.length === 2
-              ? "Mac and iPhone are"
-              : platforms[0] === "mac"
-                ? "Mac is"
-                : "iPhone is"}{" "}
-            ready.
-          </p>
+          <p>We’ll email you when Krafty for Mac is ready.</p>
           <Link href="/workspace">
             Use Krafty on the web{" "}
             <ArrowRightIcon size={16} aria-hidden="true" />
@@ -59,6 +38,7 @@ export function AppWaitlist({
         </div>
       ) : (
         <form
+          className={styles.form}
           onSubmit={async (event) => {
             event.preventDefault()
             if (pending) return
@@ -68,7 +48,7 @@ export function AppWaitlist({
             try {
               const result = await joinWaitlist({
                 email: data.get("email"),
-                platforms,
+                platforms: ["mac"],
                 website: data.get("website"),
               })
               if (result.ok) setJoined(true)
@@ -80,34 +60,6 @@ export function AppWaitlist({
             }
           }}
         >
-          <fieldset className={styles.devices} disabled={pending}>
-            <legend>Choose your devices</legend>
-            {(
-              [
-                ["mac", "Mac", "Keep work within reach", MonitorIcon],
-                ["iphone", "iPhone", "Check in from anywhere", SmartphoneIcon],
-              ] as const
-            ).map(([value, label, detail, Icon]) => (
-              <label key={value} className={styles.device}>
-                <input
-                  type="checkbox"
-                  name="platforms"
-                  value={value}
-                  checked={platforms.includes(value)}
-                  onChange={(event) => {
-                    setPlatforms(
-                      event.target.checked
-                        ? [...platforms, value]
-                        : platforms.filter((platform) => platform !== value)
-                    )
-                  }}
-                />
-                <Icon size={28} strokeWidth={1.5} aria-hidden="true" />
-                <strong>{label}</strong>
-                <span>{detail}</span>
-              </label>
-            ))}
-          </fieldset>
           <label className={styles.emailLabel} htmlFor={`${id}-email`}>
             Email address
           </label>
@@ -123,8 +75,8 @@ export function AppWaitlist({
               disabled={pending}
               aria-describedby={error ? `${id}-error` : undefined}
             />
-            <button type="submit" disabled={pending || platforms.length === 0}>
-              {pending ? "Saving your spot…" : "Join the waitlist"}
+            <button type="submit" disabled={pending}>
+              {pending ? "Saving your spot…" : "Join the Mac waitlist"}
               <ArrowRightIcon size={18} aria-hidden="true" />
             </button>
           </div>
@@ -143,7 +95,7 @@ export function AppWaitlist({
             </p>
           )}
           <p className={styles.note}>
-            App launch updates only. No account needed.{" "}
+            Mac launch updates only. No account needed.{" "}
             <Link href="/privacy">Privacy policy</Link>
           </p>
         </form>

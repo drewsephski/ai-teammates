@@ -9,18 +9,22 @@ import { appDownloadUrl } from "@/lib/app-download"
 export function AppDownloadQr({
   size = 168,
   className,
+  value = appDownloadUrl,
+  title = "QR code that opens the Krafty download page",
 }: {
   size?: number
   className?: string
+  value?: string
+  title?: string
 }) {
   return (
     <QRCodeSVG
-      value={appDownloadUrl}
+      value={value}
       size={size}
       marginSize={2}
       bgColor="#ffffff"
       fgColor="#0a0a0a"
-      title="QR code that opens the Krafty download page"
+      title={title}
       className={className}
     />
   )

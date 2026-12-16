@@ -31,6 +31,7 @@ import {
 } from "@/lib/secret-policy"
 import { isTaskBudget } from "@/lib/turn-spend"
 import { canonicalEspnTeamUrl } from "@/lib/fantasy-football-policy"
+import { giftFormFields, type GiftStarterBot } from "@/lib/gift-policy"
 
 export const bots = pgTable(
   "bots",
@@ -1198,3 +1199,71 @@ export const featureVoteSchema = createInsertSchema(featureVotes)
   .required()
 
 export type FeatureVoteInput = z.infer<typeof featureVoteSchema>
+
+// A gift of Pro: an admin makes it for a named person, and whoever holds its
+// link (an NFC card or QR code) claims it once. The link is `/gift/<id>.<sig>`,
+// signed with GIFT_LINK_SECRET (lib/gift-links.ts), so no token is stored.
+// While a claimed gift runs, getAccountPlan (lib/usage.ts) gives its claimer
+// Pro with the gift's allowances; nothing is charged and nothing renews.
+export const gifts = pgTable(
+  "gifts",
+  {
+    id: text().primaryKey(),
+    // The admin's Clerk user ID
+    createdBy: text().notNull(),
+    recipientName: text().notNull(),
+    // When set, only an account with this verified email can claim it
+    recipientEmail: text(),
+    senderName: text().notNull(),
+    message: text().notNull(),
+    // Length of the gifted plan, counted from the claim
+    months: integer().notNull(),
+    // Monthly allowances: millionths of a dollar, and computer seconds
+    aiAllowance: integer().notNull(),
+    sandboxAllowance: integer().notNull(),
+    // Bots made in the claimer's account, resolved when the gift was made
+    starterBots: jsonb().$type<GiftStarterBot[]>().notNull().default([]),
+    // The link can be claimed until then
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    revokedAt: timestamp({ withTimezone: true }),
+    claimedBy: text(),
+    claimedAt: timestamp({ withTimezone: true }),
+    // When the gifted plan ends, set on claim
+    endsAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("gifts_claimed_by_idx").on(table.claimedBy)]
+)
+
+export type Gift = typeof gifts.$inferSelect
+
+// What an admin fills in. Allowances and the link's lifetime are entered in
+// friendly units and stored by the service; starter bots name a starting role.
+export const giftCreateSchema = createInsertSchema(gifts, {
+  recipientName: giftFormFields.recipientName,
+  recipientEmail: giftFormFields.recipientEmail,
+  senderName: giftFormFields.senderName,
+  message: giftFormFields.message,
+  months: giftFormFields.months,
+})
+  .omit({
+    id: true,
+    createdBy: true,
+    aiAllowance: true,
+    sandboxAllowance: true,
+    starterBots: true,
+    expiresAt: true,
+    revokedAt: true,
+    claimedBy: true,
+    claimedAt: true,
+    endsAt: true,
+    createdAt: true,
+  })
+  .extend({
+    aiDollars: giftFormFields.aiDollars,
+    computerHours: giftFormFields.computerHours,
+    linkDays: giftFormFields.linkDays,
+    bots: giftFormFields.bots,
+  })
+
+export type GiftCreateInput = z.input<typeof giftCreateSchema>

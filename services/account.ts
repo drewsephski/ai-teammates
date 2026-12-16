@@ -11,6 +11,7 @@ import {
 import {
   accountPlans,
   activityEvents,
+  gifts,
   appleSignInGrants,
   bots,
   chatgptConnections,
@@ -232,6 +233,8 @@ async function deleteAccountLocked(
     await tx.delete(pushDevices).where(eq(pushDevices.userId, userId))
     await tx.delete(notices).where(eq(notices.userId, userId))
     await tx.delete(accountPlans).where(eq(accountPlans.userId, userId))
+    // A claimed gift names its recipient and carries a personal message
+    await tx.delete(gifts).where(eq(gifts.claimedBy, userId))
     assertHeld()
   })
   assertHeld()

@@ -11,7 +11,7 @@ import { joinAppWaitlist } from "@/services/app-waitlist"
 export async function joinWaitlist(input: unknown): Promise<WaitlistResult> {
   const parsed = appWaitlistSchema.safeParse(input)
   if (!parsed.success) {
-    return { ok: false, error: "Enter a valid email and choose Mac or iPhone." }
+    return { ok: false, error: "Enter a valid email address." }
   }
   try {
     const signups = await joinAppWaitlist(parsed.data)

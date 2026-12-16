@@ -18,6 +18,9 @@ describe("app waitlist input", () => {
       { email: "bad", platforms: ["mac"] },
       { email: "a@example.com", platforms: [] },
       { email: "a@example.com", platforms: ["android"] },
+      // The iPhone app is on the App Store, so its waitlist is closed
+      { email: "a@example.com", platforms: ["iphone"] },
+      { email: "a@example.com", platforms: ["mac", "iphone"] },
       { email: "a@example.com", platforms: ["mac"], website: "spam" },
     ])
       assert.equal(appWaitlistSchema.safeParse(input).success, false)
@@ -34,24 +37,22 @@ describe("app waitlist persistence", () => {
   after(async () => {
     await database?.stop()
   })
-  it("stores both platforms atomically and makes repeat signups idempotent", async () => {
+  it("stores a Mac signup and makes repeat signups idempotent", async () => {
     assert.deepEqual(
       await join({ email: "Drew@Example.com", platforms: ["mac"] }),
       [{ email: "drew@example.com", platform: "mac" }]
     )
     assert.deepEqual(
-      await join({ email: "drew@example.com", platforms: ["mac", "iphone"] }),
-      [{ email: "drew@example.com", platform: "iphone" }]
-    )
-    assert.deepEqual(
-      await join({ email: "drew@example.com", platforms: ["mac", "iphone"] }),
+      await join({ email: "drew@example.com", platforms: ["mac"] }),
       []
+    )
+    await assert.rejects(
+      join({ email: "drew@example.com", platforms: ["iphone"] })
     )
     const result = await database.pool.query(
       "select email, platform from app_waitlist order by platform"
     )
     assert.deepEqual(result.rows, [
-      { email: "drew@example.com", platform: "iphone" },
       { email: "drew@example.com", platform: "mac" },
     ])
   })
@@ -62,6 +63,6 @@ describe("app waitlist persistence", () => {
     const result = await database.pool.query(
       "select count(*)::int as count from app_waitlist"
     )
-    assert.equal(result.rows[0].count, 2)
+    assert.equal(result.rows[0].count, 1)
   })
 })

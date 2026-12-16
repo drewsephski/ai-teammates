@@ -83,8 +83,8 @@ export function homeJsonLd() {
         image: `${siteUrl}${socialImage.url}`,
         applicationCategory: "BusinessApplication",
         applicationSubCategory: "AI agents",
-        // The iPhone app isn't in the App Store yet; add "iOS" when it is.
-        operatingSystem: "Web",
+        // The web app, and the iPhone app on the US App Store
+        operatingSystem: "Web, iOS",
         browserRequirements: "Requires a modern web browser",
         featureList: capabilities.map((capability) => capability.title),
         publisher: { "@id": organizationId },

@@ -39,7 +39,7 @@ export default function SupportPage() {
       />
       <h1>Krafty support</h1>
       <p>
-        For help with Krafty on the web or Android, email{" "}
+        For help with Krafty on the web, iPhone or Android, email{" "}
         <a href="mailto:support@kraftybot.app">support@kraftybot.app</a>. Krafty
         is operated by Drew Sepeczi.
       </p>
@@ -47,9 +47,8 @@ export default function SupportPage() {
       <h2>Report a problem</h2>
       <p>
         Tell us what you were trying to do, what happened, and whether you were
-        using the website or Android app. If you are testing an iPhone preview,
-        mention that too. Include your app version and device model if you know
-        them. A screenshot can help, but remove any private information first.
+        using the website, the iPhone app or the Android app. Include your app
+        version and device model if you know them. A screenshot can help, but remove any private information first.
         Never send passwords, sign-in codes, API keys, or connected-account
         credentials.
       </p>

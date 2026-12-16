@@ -116,6 +116,10 @@ NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
 NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=/
 NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=/
 
+# Gift link signing key, at least 32 random characters (Railway only).
+# Rotating it invalidates any gift links already printed or shared.
+GIFT_LINK_SECRET=
+
 # Neon: pooled string for the app, direct string for drizzle-kit
 DATABASE_URL=
 DATABASE_URL_UNPOOLED=
@@ -128,7 +132,7 @@ NEON_AI_GATEWAY_TOKEN=
 # leave empty to use only the Neon AI Gateway. Railway and Trigger.dev both read it.
 ANTHROPIC_API_KEY=
 
-# Optional: app waitlist owner notifications (Railway only; not Trigger.dev)
+# Optional: Mac app waitlist owner notifications (Railway only; not Trigger.dev)
 # Use a verified sender from your Resend domain. Notifications go to Drew.
 RESEND_API_KEY=
 RESEND_FROM_EMAIL=
@@ -351,4 +355,4 @@ release the server endpoint before a mobile build calls it.
 
 ### App waitlist
 
-`/download` and the sidebar’s Get the app dialog accept public Mac/iPhone waitlist signups. `app_waitlist` stores normalized email/platform pairs, so retries do not create duplicates. Configure `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env.local` and Railway to notify `drewsepeczi@gmail.com` after a new signup. The sender must be verified in Resend. No email is sent to the subscriber. Notification errors are reported without failing the saved signup; delivery is best effort and not automatically retried. Duplicate submissions do not resend notifications.
+`/download` and the sidebar’s Get the app dialog accept public waitlist signups for the native Mac app. The iPhone app is on the US App Store (`iosAppStoreUrl` in `lib/app-download.ts`), so iPhone signups are closed; earlier `iphone` rows stay in the table. `app_waitlist` stores normalized email/platform pairs, so retries do not create duplicates. Configure `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env.local` and Railway to notify `drewsepeczi@gmail.com` after a new signup. The sender must be verified in Resend. No email is sent to the subscriber. Notification errors are reported without failing the saved signup; delivery is best effort and not automatically retried. Duplicate submissions do not resend notifications.

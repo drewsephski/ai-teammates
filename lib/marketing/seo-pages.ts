@@ -1058,7 +1058,7 @@ export const aiTeammatesPage: MarketingPage = {
     ],
     [
       "Where do I talk to my teammates?",
-      "In your browser on a laptop or phone, and in the Android app, with an iPhone app on the way. Each Bot has its own chat, there are group chats, and an Activity page shows anything waiting on you.",
+      "In your browser on a laptop or phone, and in the iPhone and Android apps. Each Bot has its own chat, there are group chats, and an Activity page shows anything waiting on you.",
     ],
   ],
   related: [

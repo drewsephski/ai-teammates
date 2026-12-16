@@ -1,16 +1,18 @@
 import { createClerkClient } from "@clerk/backend"
 import * as Sentry from "@sentry/node"
-import { and, eq, gte, inArray, lt, sql } from "drizzle-orm"
+import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm"
 
 import { db } from "@/db"
 import {
   accountPlans,
+  gifts,
   usageEntries,
   usageHolds,
   type NewUsageEntry,
   type UsageKind,
 } from "@/db/schema"
 import { accountPlan } from "@/lib/billing-policy"
+import { withGift, type ActiveGift } from "@/lib/gift-policy"
 import { resolvePlan, type AccountPlan } from "@/lib/plan-cache"
 
 // Not @clerk/nextjs: the Trigger.dev tasks meter usage too, outside Next.js
@@ -34,12 +36,46 @@ async function readClerkPlan(userId: string): Promise<AccountPlan> {
   }
 }
 
+// The claimed gift running now, if any (lib/gift-policy.ts). Read from the
+// database on every plan read, so a claim or a revocation counts at once and a
+// Clerk outage can't take a gifted plan away.
+async function activeGift(userId: string, now: number) {
+  const at = new Date(now)
+  const [gift] = await db
+    .select({
+      id: gifts.id,
+      senderName: gifts.senderName,
+      claimedAt: gifts.claimedAt,
+      endsAt: gifts.endsAt,
+      aiAllowance: gifts.aiAllowance,
+      sandboxAllowance: gifts.sandboxAllowance,
+    })
+    .from(gifts)
+    .where(
+      and(
+        eq(gifts.claimedBy, userId),
+        isNull(gifts.revokedAt),
+        lte(gifts.claimedAt, at),
+        gt(gifts.endsAt, at)
+      )
+    )
+    .orderBy(desc(gifts.endsAt))
+    .limit(1)
+  return (gift ?? null) as ActiveGift | null
+}
+
 // One turn asks for the plan many times; share a read for a few seconds
 const recent = new Map<string, { at: number; plan: Promise<AccountPlan> }>()
 const MEMO_MS = 10_000
 
+// Drop the shared read, after something that changes the plan (a gift claim)
+export function forgetAccountPlan(userId: string) {
+  recent.delete(userId)
+}
+
 // Cached in account_plans (see lib/plan-cache.ts). `fresh` skips the cache,
-// for pages where the person may have just upgraded.
+// for pages where the person may have just upgraded. A claimed gift is added
+// on top (withGift): Clerk's paid plan wins, otherwise the gift gives Pro.
 export async function getAccountPlan(
   userId: string,
   options: { fresh?: boolean } = {}
@@ -48,13 +84,33 @@ export async function getAccountPlan(
   const hit = recent.get(userId)
   if (!options.fresh && hit && now - hit.at < MEMO_MS) return hit.plan
   const plan = (async () => {
-    const [cached] = options.fresh
-      ? []
-      : await db
-          .select()
-          .from(accountPlans)
-          .where(eq(accountPlans.userId, userId))
-    return resolvePlan({
+    const gift = await activeGift(userId, now)
+    try {
+      return withGift(await clerkPlan(userId, now, options), gift, now)
+    } catch (error) {
+      // Clerk is unreachable and nothing is cached: a gift still counts
+      if (gift) return withGift(accountPlan([], now), gift, now)
+      throw error
+    }
+  })()
+  recent.set(userId, { at: now, plan })
+  plan.catch(() => recent.delete(userId))
+  if (recent.size > 5_000) recent.delete(recent.keys().next().value!)
+  return plan
+}
+
+async function clerkPlan(
+  userId: string,
+  now: number,
+  options: { fresh?: boolean }
+) {
+  const [cached] = options.fresh
+    ? []
+    : await db
+        .select()
+        .from(accountPlans)
+        .where(eq(accountPlans.userId, userId))
+  return resolvePlan({
       cached,
       now,
       fetch: () => readClerkPlan(userId),
@@ -64,17 +120,12 @@ export async function getAccountPlan(
           .values({ userId, ...row })
           .onConflictDoUpdate({ target: accountPlans.userId, set: row })
       },
-      onStale: (error) =>
-        Sentry.logger.warn("Clerk billing unavailable; using cached plan", {
-          "user.id": userId,
-          "error.type": error instanceof Error ? error.name : "UnknownError",
-        }),
-    })
-  })()
-  recent.set(userId, { at: now, plan })
-  plan.catch(() => recent.delete(userId))
-  if (recent.size > 5_000) recent.delete(recent.keys().next().value!)
-  return plan
+    onStale: (error) =>
+      Sentry.logger.warn("Clerk billing unavailable; using cached plan", {
+        "user.id": userId,
+        "error.type": error instanceof Error ? error.name : "UnknownError",
+      }),
+  })
 }
 
 // Whether the account is on the free plan right now, asked of Clerk directly.

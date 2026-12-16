@@ -6,10 +6,20 @@ import { freePeriod, planLimits, type PlanTier } from "@/lib/billing-policy"
 export const PLAN_FRESH_MS = 60_000
 export const PLAN_STALE_MS = 6 * 3_600_000
 
+export type PlanAllowance = {
+  ai: number
+  sandbox: number
+  bots: number
+  apps: number
+}
+
 export type AccountPlan = {
   tier: PlanTier
   period: { start: Date | null; end: Date | null }
-  limits: (typeof planLimits)[PlanTier]
+  limits: PlanAllowance
+  // Set when the plan comes from a claimed gift (lib/gift-policy.ts) rather
+  // than Clerk Billing. Gifts are never cached here: lib/usage.ts adds them.
+  gift?: { id: string; from: string; endsAt: Date }
 }
 
 export type CachedPlan = {
@@ -29,7 +39,7 @@ export function planFromCache(row: CachedPlan, now = Date.now()): AccountPlan {
         ? freePeriod(now)
         : { start: row.periodStart, end: row.periodEnd },
     limits: planLimits[row.tier],
-  } as AccountPlan
+  }
 }
 
 export function planToCache(plan: AccountPlan, now: Date): CachedPlan {

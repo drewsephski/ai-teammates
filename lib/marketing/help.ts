@@ -179,7 +179,7 @@ export const helpTopics: readonly HelpTopic[] = [
         id: "phone",
         title: "On your phone",
         body: [
-          `The ${brandName} phone app shows the same Bots and chats. It's also where notifications arrive: approvals, questions from your Bots, finished routines, and an optional morning summary. The Get the app page lists what's available for your device.`,
+          `The ${brandName} phone app shows the same Bots and chats. It's also where notifications arrive: approvals, questions from your Bots, finished routines, and an optional morning summary. Get it on the App Store for iPhone, or from the Get the app page for Android, and sign in with the same account.`,
         ],
         links: [{ label: "Get the app", href: "/download" }],
       },

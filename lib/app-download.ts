@@ -1,7 +1,8 @@
-// Where the mobile app comes from. The Android build is an APK hosted outside
-// the repo (`ANDROID_APK_URL`); `/download/android` redirects to it, so links
-// and QR codes stay valid when a new build replaces the file. iOS ships through
-// the App Store once it is approved.
+// Where the mobile apps come from. The iPhone app is on the US App Store. The
+// Android build is an APK hosted outside the repo (`ANDROID_APK_URL`);
+// `/download/android` redirects to it, so links and QR codes stay valid when a
+// new build replaces the file. A native Mac app is still to come: its waitlist
+// is separate (`components/app-waitlist.tsx`).
 
 import { siteUrl } from "@/lib/marketing/site"
 
@@ -16,13 +17,22 @@ export const appDownloadPath = "/download"
  */
 export const appDownloadUrl = new URL(appDownloadPath, siteUrl).href
 
+/** The iPhone app's App Store id, for Safari's Smart App Banner. */
+export const iosAppStoreId = "6823162215"
+
+/**
+ * The iPhone app's App Store listing. It is published in the US storefront
+ * only, so pages that link here keep the web app as the alternative.
+ */
+export const iosAppStoreUrl = `https://apps.apple.com/us/app/krafty-ai-teammates/id${iosAppStoreId}`
+
 /** Stable link to the current Android APK. */
 export const androidDownloadPath = "/download/android"
 
 /**
  * The phone platform a browser is running on, or null on desktop. iPadOS
- * Safari reports itself as a Mac, so an iPad counts as desktop here; it gets
- * the same "coming soon" answer as an iPhone either way.
+ * Safari reports itself as a Mac, so an iPad counts as desktop here and is
+ * shown the App Store link and QR code like any other desktop.
  */
 export function detectMobilePlatform(
   userAgent: string | null | undefined

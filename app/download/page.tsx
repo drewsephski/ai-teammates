@@ -13,6 +13,8 @@ import {
   androidApkUrl,
   androidDownloadPath,
   detectMobilePlatform,
+  iosAppStoreId,
+  iosAppStoreUrl,
 } from "@/lib/app-download"
 import { brandName, productName } from "@/lib/marketing/site"
 import page from "./download.module.css"
@@ -24,8 +26,8 @@ const botFont = localFont({
   display: "swap",
 })
 
-const title = "Krafty apps · Mac and iPhone waitlist"
-const description = `Download ${productName} for Android. Join the waitlist for the Mac and iPhone apps.`
+const title = "Get the Krafty app for iPhone and Android"
+const description = `Download ${productName} on the App Store for iPhone, or for Android. Join the waitlist for the Mac app.`
 
 export const metadata: Metadata = {
   title,
@@ -37,6 +39,8 @@ export const metadata: Metadata = {
     description,
   },
   twitter: { title: `${title} · ${brandName}`, description },
+  // Safari's Smart App Banner on iPhone
+  itunes: { appId: iosAppStoreId },
 }
 
 export default async function DownloadPage() {
@@ -49,6 +53,43 @@ export default async function DownloadPage() {
     : `/sign-in?redirect_url=${encodeURIComponent("/workspace")}`
   const device = detectMobilePlatform(requestHeaders.get("user-agent"))
   const androidReady = androidApkUrl(process.env.ANDROID_APK_URL) !== null
+
+  const iphone = (
+    <li key="ios" className={page.card}>
+      <h2>iPhone</h2>
+      {device === "ios" ? (
+        <>
+          <p>Get {brandName} on the App Store, then sign in with your account.</p>
+          <a href={iosAppStoreUrl} className={styles.button}>
+            Download on the App Store
+          </a>
+        </>
+      ) : (
+        <>
+          <p>
+            Scan the code with your iPhone&apos;s camera to open {brandName} on
+            the App Store, then sign in with your account.
+          </p>
+          {device === null && (
+            <div className={page.qr}>
+              <AppDownloadQr
+                size={176}
+                value={iosAppStoreUrl}
+                title="QR code that opens Krafty on the App Store"
+              />
+            </div>
+          )}
+          <a href={iosAppStoreUrl} className={page.textLink}>
+            Open the App Store listing
+          </a>
+        </>
+      )}
+      <p className={page.note}>
+        Available on the US App Store. Elsewhere, use {brandName} in Safari:
+        it&apos;s the same account.
+      </p>
+    </li>
+  )
 
   const android = (
     <li key="android" className={page.card}>
@@ -99,8 +140,8 @@ export default async function DownloadPage() {
         <header className={`${styles.centerHeading} ${page.intro}`}>
           <h1>Good work travels with you.</h1>
           <p>
-            Krafty is coming to Mac and iPhone. Join the waitlist, and keep
-            getting things done on the web while you wait.
+            {brandName} is on iPhone and Android, with a Mac app on the way.
+            Sign in with the same account everywhere, including the web.
           </p>
         </header>
         <figure className={page.art}>
@@ -113,8 +154,12 @@ export default async function DownloadPage() {
             className={page.artImage}
           />
         </figure>
-        <AppWaitlist initialPlatform={device === "ios" ? "iphone" : "mac"} />
-        <ul className={page.grid}>{android}</ul>
+        <ul className={page.grid}>
+          {device === "android" ? [android, iphone] : [iphone, android]}
+        </ul>
+        <div className={page.mac}>
+          <AppWaitlist />
+        </div>
       </main>
       <footer className={`${styles.container} ${page.footer}`}>
         <span>

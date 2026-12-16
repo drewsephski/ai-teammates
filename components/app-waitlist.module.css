@@ -29,57 +29,8 @@
   line-height: 1.6;
   max-width: 510px;
 }
-.devices {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  border: 0;
-  padding: 0;
-  margin: 28px 0 24px;
-  min-width: 0;
-}
-.devices legend {
-  font-size: 13px;
-  color: #aaa;
-  margin-bottom: 10px;
-}
-.device {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 20px 16px;
-  border: 1px solid #333;
-  border-radius: 12px;
-  cursor: pointer;
-  transition:
-    border-color 0.2s,
-    background 0.2s;
-}
-.device:has(:checked) {
-  border-color: #a8b9cd;
-  background: #1a2028;
-}
-.device:has(:focus-visible) {
-  outline: 2px solid #fff;
-  outline-offset: 4px;
-}
-.device input {
-  position: absolute;
-  right: 14px;
-  top: 16px;
-  width: 16px;
-  height: 16px;
-  accent-color: #a8b9cd;
-}
-.device strong {
-  font-size: 17px;
-  font-weight: 500;
-}
-.device span {
-  color: #aaa;
-  font-size: 12px;
-  line-height: 1.5;
+.form {
+  margin-top: 28px;
 }
 .emailLabel {
   display: block;
@@ -187,13 +138,5 @@
 @media (max-width: 540px) {
   .submitRow {
     flex-direction: column;
-  }
-  .device {
-    padding: 18px 12px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .device {
-    transition: none;
   }
 }

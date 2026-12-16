@@ -21,6 +21,7 @@ import {
   androidDownloadPath,
   appDownloadUrl,
   detectMobilePlatform,
+  iosAppStoreUrl,
   type MobilePlatform,
 } from "@/lib/app-download"
 
@@ -63,7 +64,7 @@ function AppDownloadChooser({
   // Mounted only while the dialog is open, so navigator is always defined.
   const [device] = useState(() => detectMobilePlatform(navigator.userAgent))
   const [platform, setPlatform] = useState<MobilePlatform | "mac">(
-    device ?? "mac"
+    device ?? "ios"
   )
 
   return (
@@ -72,9 +73,9 @@ function AppDownloadChooser({
       onValueChange={(value) => setPlatform(value as MobilePlatform | "mac")}
     >
       <TabsList className="w-full" aria-label="Your device">
-        <TabsTrigger value="mac">Mac</TabsTrigger>
         <TabsTrigger value="ios">iPhone</TabsTrigger>
         <TabsTrigger value="android">Android</TabsTrigger>
+        <TabsTrigger value="mac">Mac</TabsTrigger>
       </TabsList>
       <TabsContent value="android" className="pt-2">
         {!androidAvailable ? (
@@ -106,11 +107,47 @@ function AppDownloadChooser({
           </div>
         )}
       </TabsContent>
-      <TabsContent value="mac" className="pt-2">
-        <AppWaitlist initialPlatform="mac" compact />
-      </TabsContent>
       <TabsContent value="ios" className="pt-2">
-        <AppWaitlist initialPlatform="iphone" compact />
+        {device === "ios" ? (
+          <div className="flex flex-col gap-3">
+            <a
+              href={iosAppStoreUrl}
+              className={buttonVariants({ className: "w-full" })}
+            >
+              <DownloadIcon data-icon="inline-start" />
+              Download on the App Store
+            </a>
+            <p className="text-muted-foreground">
+              Sign in with this account to see your bots and chats.
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-4 text-center">
+            <AppDownloadQr
+              className="rounded-xl"
+              value={iosAppStoreUrl}
+              title="QR code that opens Krafty on the App Store"
+            />
+            <p className="text-muted-foreground">
+              Scan the code with your iPhone&apos;s camera to open Krafty on
+              the App Store, then sign in with this account.
+            </p>
+            <a
+              href={iosAppStoreUrl}
+              target="_blank"
+              rel="noreferrer"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Open the App Store listing
+            </a>
+          </div>
+        )}
+        <p className="pt-3 text-center text-muted-foreground">
+          Available on the US App Store.
+        </p>
+      </TabsContent>
+      <TabsContent value="mac" className="pt-2">
+        <AppWaitlist compact />
       </TabsContent>
     </Tabs>
   )

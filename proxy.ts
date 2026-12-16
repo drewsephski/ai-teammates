@@ -7,6 +7,15 @@ import { markdownRewrite } from "@/lib/marketing/markdown-routing"
 const geo = createGeoProxy({
   token: process.env.NOTRA_GEO_TOKEN ?? "",
   endpoint: "https://ingest.usenotra.com",
+  exclude: [
+    "/api",
+    "/gift",
+    "/admin/gifts",
+    // The sign-in page can carry the private gift URL as its return address.
+    (request, url) =>
+      /(?:\/|%2f)gift(?:\/|%2f)/i.test(url.search) ||
+      /(?:\/|%2f)gift(?:\/|%2f)/i.test(request.headers.get("referer") ?? ""),
+  ],
 })
 
 export default clerkMiddleware(

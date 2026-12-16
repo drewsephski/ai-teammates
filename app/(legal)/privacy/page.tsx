@@ -49,9 +49,9 @@ export default function PrivacyPage() {
       <h2>Information we collect</h2>
       <ul>
         <li>
-          If you join an app waitlist, we store your email address, the devices
-          you choose, and your signup date to send updates about those app
-          launches. No account is required. To leave the waitlist or delete your
+          If you join the Mac app waitlist, we store your email address, the
+          device, and your signup date to send updates about that app&apos;s
+          launch. No account is required. To leave the waitlist or delete your
           signup, email support@kraftybot.app.
         </li>
         <li>
