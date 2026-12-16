@@ -538,24 +538,44 @@ export async function claimHumanResume(userId: string, now = Date.now()) {
   })
 }
 
-// The resume message did not land. Put the interrupted lease back so a retry
-// can post the same message id.
+// The resume message did not land, and the computer is free again. Put the
+// interrupted lease back so a retry posts the same message id. A lease someone
+// else took in the meantime is left alone.
 export async function restoreHumanResume(
   userId: string,
-  handoff: { fromKey: string; resumingKey: string }
+  handoff: { fromKey: string; chatId: string; botId: string | null },
+  now = Date.now()
 ) {
-  if (handoff.fromKey === handoff.resumingKey) return false
-  const [restored] = await db
-    .update(computers)
-    .set({ leaseRunKey: handoff.fromKey, updatedAt: new Date() })
-    .where(
-      and(
-        eq(computers.userId, userId),
-        eq(computers.leaseRunKey, handoff.resumingKey)
-      )
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        runKey: computers.leaseRunKey,
+        expiresAt: computers.leaseExpiresAt,
+      })
+      .from(computers)
+      .where(eq(computers.userId, userId))
+      .for("update")
+    if (!current) return false
+    if (
+      current.runKey &&
+      current.expiresAt &&
+      current.expiresAt.getTime() > now
     )
-    .returning({ userId: computers.userId })
-  return !!restored
+      return false
+    const at = new Date(now)
+    const [restored] = await tx
+      .update(computers)
+      .set({
+        leaseRunKey: handoff.fromKey,
+        leaseChatId: handoff.chatId,
+        leaseBotId: handoff.botId,
+        leaseExpiresAt: leaseExpiry(now),
+        updatedAt: at,
+      })
+      .where(eq(computers.userId, userId))
+      .returning({ userId: computers.userId })
+    return !!restored
+  })
 }
 
 // The last viewer leaving frees an idle computer. An interrupted task stays

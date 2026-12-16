@@ -966,9 +966,25 @@ test("resume is claimed once, keeps the bot, and a failed post can be retried", 
   assert.equal(first.botId, "bot_user_resume")
   assert.equal(first.resumingKey, second.resumingKey)
 
+  // The wake-up is posted only after this release, so the bot can take the
+  // computer. A failed post puts the interrupted lease back when it is free.
+  await computer.releaseComputerLease(user, first.resumingKey)
+  assert.equal((await computer.readComputerControl(user)).owner, "none")
   assert.equal(await computer.restoreHumanResume(user, first), true)
   const retried = await computer.claimHumanResume(user)
   assert.equal(retried?.messageId, first.messageId)
+
   await computer.releaseComputerLease(user, retried!.resumingKey)
-  assert.equal((await computer.readComputerControl(user)).owner, "none")
+  await computer.acquireComputerLease(
+    user,
+    {
+      runKey: "ai:run_other:1",
+      botId: "bot_user_resume",
+      chatId: "chat_resume",
+    },
+    { waitMs: 0 }
+  )
+  assert.equal(await computer.restoreHumanResume(user, first), false)
+  assert.equal((await computer.computerInUseBy(user))?.botId, "bot_user_resume")
+  await computer.releaseComputerLease(user, "ai:run_other:1")
 })
