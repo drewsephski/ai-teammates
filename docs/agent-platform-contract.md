@@ -224,7 +224,7 @@ Installed builds keep calling `POST /api/v1/chats/:chatId/desktop`, which still 
 
 `control` is `{ owner: "you" | "bot" | "none", chatId, botId, name, resumeAvailable }`. It is also added next to `inUseBy` on `GET /status`, `GET /computer`, and the desktop POST when a stream is returned. `inUseBy` stays a bot, or null when the person holds the computer, so older apps do not show a person as a bot.
 
-`POST /api/v1/chats/:chatId/computer/control` body `{ action: "take" | "release" | "resume" }` returns `{ control }`. Take control does not replace the sandbox. Resume posts one chat message to the interrupted chat and bot, with an id fixed for that takeover, and then frees the computer. A repeat posts that same id. Hand control back does not post. Take before a computer exists is 409 `conflict` "Your computer has not been provisioned yet."
+`POST /api/v1/chats/:chatId/computer/control` body `{ action: "take" | "release" | "resume" }` returns `{ control }`. Take control does not replace the sandbox. Resume frees the computer, then posts one chat message to the interrupted chat and bot, with an id fixed for that takeover. A repeat posts that same id. If the post fails and the computer is still free, the interrupted lease is put back. Hand control back does not post. Take before a computer exists is 409 `conflict` "Your computer has not been provisioned yet."
 
 ### Phase 3: approvals
 

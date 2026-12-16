@@ -304,6 +304,9 @@ export async function setComputerControl(
   }
   const claimed = await claimHumanResume(userId)
   if (claimed) {
+    // Free the computer before the message. A resuming lease is still a
+    // human lease, and the bot's first computer call would stop if it saw one.
+    await releaseComputerLease(userId, claimed.resumingKey)
     try {
       await (deps.postMessage ?? postChatMessage)(
         claimed.chatId,
@@ -316,7 +319,6 @@ export async function setComputerControl(
       )
       throw error
     }
-    await releaseComputerLease(userId, claimed.resumingKey)
     return { control: await readComputerControl(userId) }
   }
   await releaseHumanComputerLease(userId)
