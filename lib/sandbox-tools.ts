@@ -5,7 +5,11 @@ import { tool, type InferUITools, type UIMessage } from "ai"
 import { z } from "zod"
 
 import { computerShell, withComputer, runSandboxCommand } from "@/lib/e2b"
-import { isComputerBusy, type ComputerBusy } from "@/lib/computer-lease-policy"
+import {
+  computerBusyModelText,
+  isComputerBusy,
+  type ComputerBusy,
+} from "@/lib/computer-lease-policy"
 import { shellPath } from "@/lib/computer-shell"
 import {
   buildScreenSnapshot,
@@ -134,7 +138,7 @@ function screenshotToModelOutput({ output }: { output: Screenshot }) {
   if (isComputerBusy(output))
     return {
       type: "text" as const,
-      value: `The computer is busy: ${output.heldBy} is using it. Don't retry in a loop.`,
+      value: computerBusyModelText(output.heldBy),
     }
   return {
     type: "content" as const,

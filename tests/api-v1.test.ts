@@ -480,6 +480,7 @@ test("routine and approval errors map to stable codes", async () => {
       409,
       "conflict",
     ],
+    ["Your computer has not been provisioned yet.", 409, "conflict"],
   ] as const) {
     const response = apiErrorResponse(new Error(message))
     assert.deepEqual(

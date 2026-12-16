@@ -326,6 +326,10 @@ export async function getDesktopConnection(id: string) {
     if (!sandbox.trafficAccessToken)
       throw new Error("Private desktop access is unavailable")
     const running = await runSandboxCommand(sandbox, "pgrep -x x11vnc")
+    // @e2b/desktop 2.4.0 starts x11vnc as
+    // `x11vnc -bg -display … -forever -wait 50 -shared -rfbport …`
+    // with no -noclipboard, so client cut text is accepted. Don't rebuild
+    // the template for clipboard, and never log the text.
     if (running.exitCode !== 0) await sandbox.stream.start()
     return {
       url: `wss://${sandbox.getHost(6080)}/websockify`,

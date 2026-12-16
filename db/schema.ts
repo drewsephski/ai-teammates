@@ -315,7 +315,8 @@ export const computers = pgTable("computers", {
   sandboxId: text().unique(),
   leaseBotId: text().references(() => bots.id, { onDelete: "set null" }),
   leaseChatId: text().references(() => chats.id, { onDelete: "set null" }),
-  // The holding turn's ledger key, ai:<runId>:<turn>
+  // A turn's ledger key, ai:<runId>:<turn>, or the person's
+  // human:<chatId>:idle / human:<chatId>:interrupted. No separate column.
   leaseRunKey: text(),
   leaseExpiresAt: timestamp({ withTimezone: true }),
   // Last lease taken or renewed; free-plan computers idle 30 days are deleted

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 import * as Sentry from "@sentry/nextjs"
 import {
   ApiError as TriggerApiError,
@@ -17,6 +19,7 @@ import {
   sidebarPreferences,
   type GroupChatInsert,
 } from "@/db/schema"
+import { postChatMessage } from "@/lib/chat-dispatch"
 import { chatTranscriptStorage } from "@/lib/chat-transcript-storage"
 import { delegationSourceId } from "@/lib/chat-origin"
 import { chatTurnState } from "@/lib/chat-turn"
@@ -25,10 +28,18 @@ import {
   computerInUseBy,
   ensureAccountComputer,
   pauseAccountComputer,
+  readComputerControl,
+  releaseHumanComputerLease,
   releaseLeaseHeldBy,
   resetAccountComputer,
+  takeHumanComputerLease,
   touchComputer,
 } from "@/lib/account-computer"
+import {
+  computerControlActionSchema,
+  resumeTaskMessage,
+  type ComputerControlAction,
+} from "@/lib/computer-control-policy"
 import { getComputerInfo } from "@/lib/e2b"
 import { SandboxMissingError } from "@/lib/sandbox-lifecycle"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
@@ -191,13 +202,21 @@ export async function mintChatAccessToken(caller: Caller, chatId: string) {
 // The app reads the same from GET /api/v1/chats/:id/status, so no route of its own.
 export async function getComputerInUse(userId: string, chatId: string) {
   await ownedChat(userId, chatId)
-  return { inUseBy: await computerInUseBy(userId) }
+  const [inUseBy, control] = await Promise.all([
+    computerInUseBy(userId),
+    readComputerControl(userId),
+  ])
+  return { inUseBy, control }
 }
 
 export async function getChatTurnStatus(userId: string, chatId: string) {
   await ownedChat(userId, chatId)
-  // The bot using the account's computer right now, if any
-  const inUseBy = await computerInUseBy(userId)
+  // The bot using the account's computer right now, if any. `control` is
+  // additive: installed builds keep reading `inUseBy` and ignore it.
+  const [inUseBy, control] = await Promise.all([
+    computerInUseBy(userId),
+    readComputerControl(userId),
+  ])
 
   let runId: string | null | undefined
   try {
@@ -205,13 +224,92 @@ export async function getChatTurnStatus(userId: string, chatId: string) {
   } catch (error) {
     // No session yet: the first message will start one
     if (error instanceof TriggerApiError && error.status === 404)
-      return { state: chatTurnState(undefined), inUseBy }
+      return { state: chatTurnState(undefined), inUseBy, control }
     throw error
   }
-  if (!runId) return { state: chatTurnState(undefined), inUseBy }
+  if (!runId) return { state: chatTurnState(undefined), inUseBy, control }
 
   const run = await runs.retrieve(runId)
-  return { state: chatTurnState(run.status), runId, inUseBy }
+  return { state: chatTurnState(run.status), runId, inUseBy, control }
+}
+
+// Whether the account computer exists, and whether it is paused or running.
+// Sandbox.getInfo does not create or resume. Opening this does not spend time.
+export async function getComputerStatus(userId: string, chatId: string) {
+  await ownedChat(userId, chatId)
+  const [inUseBy, control, sandboxId] = await Promise.all([
+    computerInUseBy(userId),
+    readComputerControl(userId),
+    accountComputerId(userId),
+  ])
+  if (!sandboxId)
+    return { state: "none" as const, missing: false, inUseBy, control }
+  try {
+    const info = await getComputerInfo(sandboxId)
+    return {
+      state:
+        info.state === "running" ? ("running" as const) : ("paused" as const),
+      missing: false,
+      inUseBy,
+      control,
+    }
+  } catch (error) {
+    if (error instanceof SandboxMissingError)
+      return { state: "paused" as const, missing: true, inUseBy, control }
+    throw error
+  }
+}
+
+// runs.cancel stops that run. It does not close the chat session, trim its
+// stream, or delete the Neon transcript. Those steps belong to eraseChatSession
+// (lib/trigger-session-erasure.ts). If cancel fails, the lease swap still
+// blocks computer tools.
+async function cancelAgentRun(runId: string) {
+  try {
+    await runs.cancel(runId)
+  } catch (cause) {
+    if (cause instanceof TriggerApiError && (cause.status ?? 500) < 500) return
+    throw cause
+  }
+}
+
+export async function setComputerControl(
+  userId: string,
+  chatId: string,
+  action: ComputerControlAction,
+  deps: {
+    cancelRun?: (runId: string) => Promise<void>
+    postMessage?: typeof postChatMessage
+  } = {}
+) {
+  await ownedChat(userId, chatId)
+  const { action: chosen } = computerControlActionSchema.parse({ action })
+  if (chosen === "take") {
+    const taken = await takeHumanComputerLease(userId, chatId)
+    if (taken.replacedRunId)
+      await (deps.cancelRun ?? cancelAgentRun)(taken.replacedRunId).catch(
+        (error: unknown) => {
+          Sentry.captureException(error, {
+            extra: { chatId, runId: taken.replacedRunId },
+          })
+        }
+      )
+    return { control: taken.control }
+  }
+  if (chosen === "release") {
+    await releaseHumanComputerLease(userId)
+    return { control: await readComputerControl(userId) }
+  }
+  const before = await readComputerControl(userId)
+  const message = resumeTaskMessage(before)
+  if (message) {
+    await (deps.postMessage ?? postChatMessage)(message.chatId, {
+      id: `handback_${randomUUID()}`,
+      text: message.text,
+    })
+  }
+  await releaseHumanComputerLease(userId)
+  return { control: await readComputerControl(userId) }
 }
 
 // The chat a delegated chat came from, when both are this user's. A source
@@ -275,6 +373,7 @@ export async function getDesktopUrl(caller: Caller, chatId: string) {
     missing: false as const,
     url: `/api/chats/${encodeURIComponent(chatId)}/desktop`,
     inUseBy: await computerInUseBy(chat.userId),
+    control: await readComputerControl(chat.userId),
   }
 }
 

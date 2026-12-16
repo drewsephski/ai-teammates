@@ -1,5 +1,6 @@
 import { WebSocket, createWebSocketStream } from "ws"
 
+import { createRfbClientFilter } from "@/lib/rfb-client-filter"
 import {
   ComputerAllowanceSpentError,
   ComputerSessionEndedError,
@@ -61,11 +62,21 @@ export function bridgeDesktop(
   options: {
     onUpstreamClosed: () => Promise<DesktopClose | undefined>
     graceMs?: number
+    // When this returns false, key, pointer and client cut text are dropped.
+    // Omitted: every client byte is forwarded, which is what older callers do.
+    allowInput?: () => boolean
   }
 ) {
   const incoming = createWebSocketStream(viewer)
   const outgoing = createWebSocketStream(upstream)
-  incoming.pipe(outgoing, { end: false })
+  if (options.allowInput) {
+    const filter = createRfbClientFilter()
+    const allowInput = options.allowInput
+    incoming.on("data", (chunk: Buffer) => {
+      const filtered = filter.push(chunk, allowInput())
+      if (filtered.length) outgoing.write(filtered)
+    })
+  } else incoming.pipe(outgoing, { end: false })
   outgoing.pipe(incoming, { end: false })
 
   let finished = false

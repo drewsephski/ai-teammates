@@ -4,7 +4,13 @@ import { createClerkClient } from "@clerk/backend"
 import { and, eq } from "drizzle-orm"
 import { WebSocket, WebSocketServer } from "ws"
 
-import { ensureAccountComputer, touchComputer } from "@/lib/account-computer"
+import {
+  ensureAccountComputer,
+  readComputerControl,
+  releaseHumanComputerLease,
+  renewHumanComputerLease,
+  touchComputer,
+} from "@/lib/account-computer"
 import { desktopAuth } from "@/lib/desktop-gateway-auth"
 import { TicketReplayGuard, verifyDesktopTicket } from "@/lib/desktop-ticket"
 import { db } from "@/db"
@@ -36,6 +42,8 @@ const clerk = createClerkClient({
 })
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
 const usedTickets = new TicketReplayGuard()
+// Open viewers per account. The last one to leave releases a human lease.
+const openViewers = new Map<string, number>()
 
 // Who is connecting. A ticket was minted by POST /api/v1/chats/:id/desktop,
 // which already checked this user's computer time a minute ago. Every plan may
@@ -86,6 +94,7 @@ export async function upgradeDesktop(
     const chatId = decodeURIComponent(match[1])
     const auth = await desktopUser(credentials, url, chatId)
     if (!auth) return reject(401)
+    const userId = auth.userId
     // Any chat of the person's streams the account's one computer
     const [chat] = await db
       .select({ id: chats.id })
@@ -125,6 +134,30 @@ export async function upgradeDesktop(
       if (socket.destroyed) return cleanup()
       sockets.handleUpgrade(request, socket, head, (viewer) => {
         client = viewer
+        openViewers.set(userId, (openViewers.get(userId) ?? 0) + 1)
+        // Fail closed until the lease is known, so a bot's turn isn't typed over.
+        let inputAllowed = false
+        let inputChecked = 0
+        let inputCheck: Promise<void> | null = null
+        const refreshInput = () => {
+          const age = Date.now() - inputChecked
+          if (inputCheck || age < 400) return
+          inputCheck = readComputerControl(userId)
+            .then((control) => {
+              inputAllowed = control.owner !== "bot"
+              inputChecked = Date.now()
+            })
+            .catch(() => {})
+            .finally(() => {
+              inputCheck = null
+            })
+        }
+        void readComputerControl(userId)
+          .then((control) => {
+            inputAllowed = control.owner !== "bot"
+            inputChecked = Date.now()
+          })
+          .catch(() => {})
         bridge = bridgeDesktop(viewer, upstream, {
           // The provider ended the stream: its timeout paused the computer,
           // most likely because the allowance ran out. Meter, then say which.
@@ -142,6 +175,10 @@ export async function upgradeDesktop(
                   : "ended",
             })
           },
+          allowInput: () => {
+            refreshInput()
+            return inputAllowed
+          },
         })
         let timer: ReturnType<typeof setTimeout> | undefined
         let closed = false
@@ -154,6 +191,9 @@ export async function upgradeDesktop(
         }
         async function beat() {
           try {
+            // A person who is watching keeps their lease. An agent lease is
+            // renewed only by that turn.
+            await renewHumanComputerLease(userId).catch(() => {})
             // Meters, rechecks the allowance and renews only a still-running
             // session; a manual/session-limit pause or a spent allowance
             // disconnects the viewer and requires an explicit Resume.
@@ -167,9 +207,20 @@ export async function upgradeDesktop(
           }
         }
         schedule(usage.remaining.sandbox)
+        let viewerLeft = false
         viewer.once("close", () => {
           closed = true
           clearTimeout(timer)
+          if (viewerLeft) return
+          viewerLeft = true
+          const left = (openViewers.get(userId) ?? 1) - 1
+          if (left > 0) {
+            openViewers.set(userId, left)
+            return
+          }
+          openViewers.delete(userId)
+          // The last screen left. An agent lease stays with its turn.
+          void releaseHumanComputerLease(userId).catch(() => {})
         })
       })
     })

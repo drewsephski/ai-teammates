@@ -164,6 +164,15 @@ test("B can't start, pause or reset A's computer", async () => {
   await rejects(chats.resetDesktop(caller(B), "group_a"), /Chat not found/)
   await rejects(chats.getComputerInUse(B, "chat_a1"), /Chat not found/)
   await rejects(chats.getComputerInUse(B, "group_a"), /Chat not found/)
+  await rejects(chats.getComputerStatus(B, "chat_a1"), /Chat not found/)
+  await rejects(
+    chats.setComputerControl(B, "chat_a1", "take"),
+    /Chat not found/
+  )
+  // A's own status does not create a computer
+  const status = await chats.getComputerStatus(A, "chat_a1")
+  assert.equal(status.state, "none")
+  assert.equal(status.missing, false)
 })
 
 test("AI report endpoint rejects cookies without a bearer token", async () => {
