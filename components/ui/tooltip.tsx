@@ -2,6 +2,7 @@
 
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { cn } from "cn"
+import { useTooltipsDisabled } from "@/lib/tooltip-preference"
 
 function TooltipProvider({
   delay = 0,
@@ -17,7 +18,14 @@ function TooltipProvider({
 }
 
 function Tooltip({ ...props }: TooltipPrimitive.Root.Props) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />
+  const disabled = useTooltipsDisabled()
+  return (
+    <TooltipPrimitive.Root
+      data-slot="tooltip"
+      {...props}
+      disabled={disabled || props.disabled}
+    />
+  )
 }
 
 function TooltipTrigger({ ...props }: TooltipPrimitive.Trigger.Props) {

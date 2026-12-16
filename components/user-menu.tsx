@@ -5,6 +5,7 @@ import {
   CircleHelpIcon,
   GaugeIcon,
   MessageSquareTextIcon,
+  MessageSquareOffIcon,
   MoonIcon,
   SunIcon,
   Trash2Icon,
@@ -13,11 +14,16 @@ import { useTheme } from "next-themes"
 import { useState } from "react"
 
 import { FeedbackDialog } from "@/components/feedback-dialog"
+import {
+  setTooltipsDisabled,
+  useTooltipsDisabled,
+} from "@/lib/tooltip-preference"
 
 // The account button in the sidebar footer, with the usage page in its menu.
 // A client component, as the menu's parts only exist on the client.
 function UserMenu() {
   const { resolvedTheme, setTheme } = useTheme()
+  const tooltipsDisabled = useTooltipsDisabled()
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   return (
     <>
@@ -65,6 +71,11 @@ function UserMenu() {
             label="Help"
             labelIcon={<CircleHelpIcon className="size-4" />}
             href="/help"
+          />
+          <UserButton.Action
+            label={tooltipsDisabled ? "Enable tooltips" : "Disable tooltips"}
+            labelIcon={<MessageSquareOffIcon className="size-4" />}
+            onClick={() => setTooltipsDisabled(!tooltipsDisabled)}
           />
           <UserButton.Action
             label="Send feedback"

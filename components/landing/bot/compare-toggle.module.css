@@ -7,6 +7,7 @@
 .segments {
   position: relative;
   display: grid;
+  max-width: 100%;
   grid-template-columns: repeat(var(--count), minmax(0, 1fr));
   padding: 4px;
   border-radius: 999px;
@@ -76,7 +77,18 @@
 }
 @media (max-width: 639px) {
   .segment {
+    min-width: 0;
     padding: 9px 14px;
     font-size: 13px;
+    white-space: normal;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thumb,
+  .segment {
+    transition: none;
+  }
+  .panel {
+    animation: none;
   }
 }

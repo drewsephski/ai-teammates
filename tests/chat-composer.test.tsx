@@ -94,6 +94,22 @@ function type(view: ReturnType<typeof render>, value: string) {
   return input
 }
 
+test("recognized commands and their arguments get separate highlighting", () => {
+  const view = render(<Harness submit={() => true} />)
+  const input = type(view, "/research ai agents")
+  const highlight = view.getByTestId("command-highlight")
+  assert.equal(highlight.getAttribute("aria-hidden"), "true")
+  assert.deepEqual(
+    Array.from(highlight.querySelectorAll("span"), (span) => span.textContent),
+    ["/research", " ai agents"]
+  )
+  assert.ok(input.className.includes("text-transparent"))
+  type(view, "/unknown ai agents")
+  assert.equal(view.queryByTestId("command-highlight"), null)
+  type(view, "Research ai agents")
+  assert.equal(view.queryByTestId("command-highlight"), null)
+})
+
 test("slash selection supports arrow keys, Tab, and never sends on selection", async () => {
   let sends = 0
   const view = render(

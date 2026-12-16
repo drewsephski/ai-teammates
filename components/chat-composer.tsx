@@ -19,6 +19,7 @@ import {
 } from "@/lib/composer"
 import { toast } from "@/components/ui/toast"
 import { ComposerMenu, type ComposerOption } from "@/components/composer-menu"
+import { cn } from "@/lib/utils"
 
 function rejectFiles() {
   toast.add({
@@ -71,6 +72,10 @@ export function ChatComposer({
   const [help, setHelp] = useState(false)
   const listId = useId()
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const highlightRef = useRef<HTMLDivElement>(null)
+  const commandMatch = /^\s*\/[a-z]+(?=\s|$)/i.exec(textInput.value)
+  const highlightedCommand =
+    commandMatch && parseComposerCommand(textInput.value)?.command
   const trigger = composerTrigger(textInput.value, caret, mentions)
   const triggerKey =
     trigger && `${trigger.kind}:${trigger.start}:${trigger.query}`
@@ -247,6 +252,28 @@ export function ChatComposer({
           return onSubmit(message, mentions)
         }}
       >
+        {highlightedCommand && commandMatch && (
+          <div
+            aria-hidden="true"
+            data-testid="command-highlight"
+            className="pointer-events-none absolute inset-0 overflow-hidden forced-colors:hidden [.chat-composer:not([data-compact=true])_&]:inset-1.5"
+          >
+            <div
+              ref={highlightRef}
+              className={cn(
+                "px-3 py-2 text-base break-words whitespace-pre-wrap md:text-sm",
+                textareaClassName
+              )}
+            >
+              <span className="text-blue-600 dark:text-blue-400">
+                {commandMatch[0]}
+              </span>
+              <span className="text-sky-700 dark:text-sky-200">
+                {textInput.value.slice(commandMatch[0].length)}
+              </span>
+            </div>
+          </div>
+        )}
         <PromptInputTextarea
           ref={inputRef}
           aria-label="Message"
@@ -257,7 +284,16 @@ export function ChatComposer({
             open && options.length ? `${listId}-${selected}` : undefined
           }
           placeholder={placeholder}
-          className={textareaClassName}
+          className={cn(
+            textareaClassName,
+            highlightedCommand &&
+              "text-transparent caret-foreground forced-colors:text-[CanvasText]"
+          )}
+          onScroll={(event) => {
+            if (highlightRef.current) {
+              highlightRef.current.style.transform = `translate(${-event.currentTarget.scrollLeft}px, ${-event.currentTarget.scrollTop}px)`
+            }
+          }}
           onChange={(event) => {
             setDraftTags({
               text: event.currentTarget.value,

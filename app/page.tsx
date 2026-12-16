@@ -14,6 +14,7 @@ import { BotMark } from "@/components/landing/bot/bot-mark"
 import { BotNavigation } from "@/components/landing/bot/navigation"
 import { BotChatDemo } from "@/components/landing/bot/chat-demo"
 import { BotFeatures } from "@/components/landing/bot/features"
+import { CompareToggle } from "@/components/landing/bot/compare-toggle"
 import { RoleShowcase } from "@/components/landing/bot/role-showcase"
 import { BotFaq } from "@/components/landing/bot/faq"
 import { FeatureVote } from "@/components/landing/bot/feature-vote"
@@ -25,7 +26,7 @@ import styles from "@/components/landing/bot/bot-landing.module.css"
 import pulse from "@/components/landing/bot/pulse.module.css"
 import { JsonLd } from "@/components/json-ld"
 import { homeJsonLd } from "@/lib/marketing/json-ld"
-import { definitionShort } from "@/lib/marketing/content"
+import { comparisons, definitionShort } from "@/lib/marketing/content"
 import { pulseName, pulsePath } from "@/lib/marketing/pulse"
 import { guidePages } from "@/lib/marketing/seo-pages"
 import { useCases } from "@/app/use-cases/use-cases-data"
@@ -170,6 +171,20 @@ export default async function LandingPage() {
         </section>
         <BotFeatures />
         <RoleShowcase workspaceHref={workspaceHref} />
+        <section
+          className={`${styles.container} ${styles.section} ${styles.comparison}`}
+          aria-labelledby="compare-title"
+        >
+          <div className={styles.comparisonHeading}>
+            <p>The difference</p>
+            <h2 id="compare-title">How it compares</h2>
+          </div>
+          <CompareToggle comparisons={comparisons} />
+          <Link href="/ai-agent-vs-chatbot" className={styles.comparisonLink}>
+            AI agent vs chatbot, in depth{" "}
+            <ArrowRightIcon size={14} aria-hidden />
+          </Link>
+        </section>
         <section
           id="pricing"
           className={`${styles.container} ${styles.section} ${styles.pricing}`}
