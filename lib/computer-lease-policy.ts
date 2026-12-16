@@ -71,6 +71,14 @@ export function busyResult(name: string) {
   return { status: "busy" as const, heldBy: name }
 }
 
+// What the model is told when a computer tool cannot run. "you" is the person,
+// who has taken the computer; any other name is another bot.
+export function computerBusyModelText(heldBy: string) {
+  if (heldBy === "you")
+    return "The person is using the computer. Stop, do not retry, and wait. When they hand it back, re-read the screen and continue the task. Do not replay a gesture they did by hand, and do not treat a pending approval as already spent."
+  return `The computer is busy: ${heldBy} is using it. Don't retry in a loop.`
+}
+
 // Another turn holds the person's computer. Computer tools return this in
 // place of their declared output, so renderers check with isComputerBusy.
 export type ComputerBusy = ReturnType<typeof busyResult>

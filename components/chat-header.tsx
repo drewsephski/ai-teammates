@@ -5,10 +5,10 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { DownloadIcon, MonitorIcon } from "lucide-react"
 
-import { loadTranscript } from "@/actions/chat"
+import { getComputerStatus, loadTranscript } from "@/actions/chat"
 import { useBotSettings } from "@/components/bot-settings-panel"
 import { ChatAvatar } from "@/components/chat-avatar"
 import { useChatActivity } from "@/components/chat-activity-provider"
@@ -22,21 +22,42 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { toolCallText } from "@/components/chat-tool-call"
 import { botSetupMessageId } from "@/lib/bot-setup-tools"
+import { computerStartLabel } from "@/lib/computer-control-policy"
 import { chatExportFileName, chatTranscriptMarkdown } from "@/lib/chat-export"
 import type { Bot } from "@/db/schema"
 import type { ChatWithBots } from "@/queries/bots"
 
 // Rendered in direct and group chats, both inside a DesktopPanelProvider
-function DesktopButton() {
+function computerReady(chat: ChatWithBots) {
+  if (chat.kind === "group") return chat.bots.length > 0
+  return chat.bots[0]?.setupComplete === true
+}
+
+function DesktopButton({ chat }: { chat: ChatWithBots }) {
   const desktopPanel = useDesktopPanel()
   const settings = useBotSettings()
+  const [label, setLabel] = useState("Start computer")
+
+  useEffect(() => {
+    if (!computerReady(chat)) return
+    let cancel = false
+    void getComputerStatus(chat.id).then((result) => {
+      if (cancel || !result.ok) return
+      setLabel(computerStartLabel(result.state))
+    })
+    return () => {
+      cancel = true
+    }
+  }, [chat, desktopPanel.open])
+
+  if (!computerReady(chat)) return null
 
   return (
     <Button
-      variant="ghost"
+      variant="default"
       size="sm"
-      className="rounded-full text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-      aria-label="Desktop"
+      className="rounded-full"
+      aria-label={label}
       aria-pressed={desktopPanel.open}
       onClick={() => {
         settings.close(false)
@@ -44,7 +65,7 @@ function DesktopButton() {
       }}
     >
       <MonitorIcon />
-      <span className="hidden sm:inline">Desktop</span>
+      {label}
     </Button>
   )
 }
@@ -193,7 +214,7 @@ function ChatHeader({
         </h1>
       )}
       <div className="ml-auto flex items-center gap-1">
-        <DesktopButton />
+        <DesktopButton chat={chat} />
         <ExportChatButton chat={chat} bots={bots} />
       </div>
       <span

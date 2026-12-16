@@ -4,16 +4,17 @@ import * as React from "react"
 import type RFB from "@novnc/novnc"
 import * as Sentry from "@sentry/nextjs"
 import Link from "next/link"
-import { MonitorIcon, PauseIcon, RefreshCwIcon } from "lucide-react"
+import { EllipsisIcon, MaximizeIcon, MonitorIcon } from "lucide-react"
 
 import {
   getComputerInUse,
+  getComputerStatus,
   getComputerTime,
   getDesktopUrl,
   pauseDesktop,
   resetDesktop,
+  setComputerControl,
 } from "@/actions/chat"
-import { hasUsageLeft } from "@/actions/usage"
 import {
   desktopCloseKind,
   formatClock,
@@ -23,17 +24,27 @@ import { DesktopResetDialog } from "@/components/desktop-reset-dialog"
 import { AspectRatio } from "@/components/ui/aspect-ratio"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import { ResizableHandle, ResizablePanel } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useIsMobile } from "@/hooks/use-mobile"
+import {
+  computerBarLabel,
+  computerStartLabel,
+  type ComputerControl,
+} from "@/lib/computer-control-policy"
 import {
   COMPUTERS_BUSY_ERROR,
   computerTimeUsedUpMessage,
@@ -78,7 +89,16 @@ type DesktopPanelContextValue = {
   time: ComputerTime | null
   // The bot currently working on the shared computer, from the last connect
   inUseBy: { botId: string; name: string } | null
+  control: ComputerControl | null
+  availability: "none" | "paused" | "running"
+  // Text the remote computer copied, when the browser blocked the write
+  copyText: string | null
   connect: () => void
+  takeControl: () => void
+  handBack: () => void
+  resumeTask: () => void
+  pasteClipboard: () => void
+  dismissCopy: () => void
   pause: () => void
   reset: () => Promise<ResetResult>
   // Moves the one live screen into the given element
@@ -120,6 +140,11 @@ function DesktopPanelProvider({
   } | null>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
   const [time, setTime] = React.useState<ComputerTime | null>(null)
+  const [control, setControl] = React.useState<ComputerControl | null>(null)
+  const [availability, setAvailability] = React.useState<
+    "none" | "paused" | "running"
+  >("none")
+  const [copyText, setCopyText] = React.useState<string | null>(null)
 
   const refreshTime = React.useCallback(() => {
     getComputerTime().then(
@@ -137,6 +162,9 @@ function DesktopPanelProvider({
   // Only the latest connection attempt may report its status
   const attemptRef = React.useRef(0)
   const toggleRequestRef = React.useRef(0)
+  // One automatic reconnect per 4410, then the person uses Reconnect
+  const endedRetryRef = React.useRef(false)
+  const connectRef = React.useRef<(() => Promise<void>) | null>(null)
 
   const getScreen = React.useCallback(() => {
     if (!screenRef.current) {
@@ -173,6 +201,7 @@ function DesktopPanelProvider({
         return
       }
       setInUseBy(connection.inUseBy)
+      setControl(connection.control)
 
       const address = new URL(connection.url, window.location.origin)
       address.protocol = address.protocol === "https:" ? "wss:" : "ws:"
@@ -186,6 +215,15 @@ function DesktopPanelProvider({
       rfb.scaleViewport = true
       rfb.background = "transparent"
       rfb.viewOnly = !interactiveRef.current
+      rfb.addEventListener("clipboard", (event: Event) => {
+        const text = (event as CustomEvent<{ text: string }>).detail?.text ?? ""
+        if (!text) return
+        // Never log the text. Fall back to a button when the write is blocked.
+        void navigator.clipboard.writeText(text).then(
+          () => setCopyText(null),
+          () => setCopyText(text)
+        )
+      })
       rfb.addEventListener("connect", () => {
         if (attempt !== attemptRef.current) return
         setNotice(null)
@@ -205,8 +243,12 @@ function DesktopPanelProvider({
           setNotice(null)
           setStatus("exhausted")
           refreshTime()
+        } else if (kind === "ended" && !endedRetryRef.current) {
+          endedRetryRef.current = true
+          setNotice("Reconnecting")
+          void connectRef.current?.()
         } else if (kind === "ended") {
-          // No automatic retry: the person reconnects when they want to
+          setNotice(null)
           setStatus("ended")
         } else if (kind === "busy") {
           setNotice(COMPUTERS_BUSY_ERROR)
@@ -230,6 +272,10 @@ function DesktopPanelProvider({
     }
   }, [chatId, getScreen, refreshTime])
 
+  React.useEffect(() => {
+    connectRef.current = connect
+  }, [connect])
+
   const disconnect = React.useCallback(() => {
     toggleRequestRef.current++
     attemptRef.current++
@@ -250,26 +296,42 @@ function DesktopPanelProvider({
       close()
       return false
     }
-    const request = ++toggleRequestRef.current
-    // Showing the desktop starts the sandbox, on every plan while there is
-    // time left. Without it the panel opens to say so.
-    const hasTime = await hasUsageLeft("sandbox").catch(() => true)
-    if (request !== toggleRequestRef.current) return false
-    if (!hasTime) {
-      setNotice(null)
-      setStatus("exhausted")
-      setOpen(true)
-      refreshTime()
-      return false
-    }
-    if (status !== "connected" && status !== "connecting") connect()
+    // Opening the panel does not create or resume the computer.
     setOpen(true)
+    const result = await getComputerStatus(chatId).catch(() => null)
+    if (!result?.ok) return true
+    setControl(result.control)
+    setInUseBy(result.inUseBy)
+    setAvailability(result.state)
+    if (result.missing) setStatus("missing")
+    else if (result.state === "paused") setStatus("paused")
+    else setStatus("idle")
     return true
-  }, [open, status, connect, refreshTime, close])
+  }, [open, chatId, close])
+
+  const changeControl = React.useCallback(
+    async (action: "take" | "release" | "resume") => {
+      const result = await setComputerControl(chatId, action)
+      if (!result.ok) {
+        toast.add({
+          type: "error",
+          title: "Couldn't change computer control",
+          description: result.message,
+        })
+        return
+      }
+      setControl(result.control)
+    },
+    [chatId]
+  )
 
   const openForLogin = React.useCallback(async () => {
-    if (open || (await toggle())) setFullscreen(true)
-  }, [open, toggle])
+    // Signing in is an explicit start, and the person needs the keys.
+    setOpen(true)
+    setFullscreen(true)
+    await connect()
+    await changeControl("take")
+  }, [connect, changeControl])
 
   const pause = React.useCallback(async () => {
     setStatus("pausing")
@@ -330,7 +392,10 @@ function DesktopPanelProvider({
     if (!open || status !== "connected") return
     const timer = setInterval(() => {
       getComputerInUse(chatId).then(
-        ({ inUseBy }) => setInUseBy(inUseBy),
+        ({ inUseBy, control: next }) => {
+          setInUseBy(inUseBy)
+          setControl(next)
+        },
         () => {}
       )
     }, 15_000)
@@ -344,6 +409,10 @@ function DesktopPanelProvider({
     return () => clearInterval(timer)
   }, [open, status, refreshTime])
 
+  React.useEffect(() => {
+    setInteractive(control?.owner === "you")
+  }, [control, setInteractive])
+
   const value = React.useMemo(
     () => ({
       open,
@@ -356,7 +425,33 @@ function DesktopPanelProvider({
       notice,
       time,
       inUseBy,
-      connect,
+      control,
+      availability,
+      copyText,
+      connect: () => {
+        endedRetryRef.current = false
+        void connect()
+      },
+      takeControl: () => void changeControl("take"),
+      handBack: () => void changeControl("release"),
+      resumeTask: () => void changeControl("resume"),
+      pasteClipboard: () => {
+        const rfb = rfbRef.current
+        if (!rfb || control?.owner !== "you") return
+        void navigator.clipboard.readText().then(
+          (text) => {
+            if (text) rfb.clipboardPasteFrom(text)
+          },
+          () => {}
+        )
+      },
+      dismissCopy: () => {
+        if (!copyText) return
+        void navigator.clipboard.writeText(copyText).then(
+          () => setCopyText(null),
+          () => {}
+        )
+      },
       pause,
       reset,
       attachScreen,
@@ -372,7 +467,11 @@ function DesktopPanelProvider({
       notice,
       time,
       inUseBy,
+      control,
+      availability,
+      copyText,
       connect,
+      changeControl,
       pause,
       reset,
       attachScreen,
@@ -405,45 +504,97 @@ function DesktopClock() {
   )
 }
 
-function DesktopControls() {
-  const { status, connect, pause } = useDesktopPanel()
+function DesktopControls({ fullscreen }: { fullscreen?: boolean }) {
+  const { status, setFullscreen } = useDesktopPanel()
   return (
     <div className="flex shrink-0 items-center gap-1">
       <DesktopClock />
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={status !== "connected"}
-        onClick={pause}
-      >
-        <PauseIcon /> <span className="hidden sm:inline">Pause</span>
-        <span className="sr-only sm:hidden">Pause computer</span>
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={status === "paused" ? "Resume computer" : "Reconnect"}
-        disabled={
-          status === "connecting" ||
-          status === "pausing" ||
-          status === "missing" ||
-          status === "exhausted"
-        }
-        onClick={connect}
-      >
-        <RefreshCwIcon />
-      </Button>
+      {status === "connected" && !fullscreen ? (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Open the computer in fullscreen"
+          onClick={() => setFullscreen(true)}
+        >
+          <MaximizeIcon />
+        </Button>
+      ) : null}
     </div>
   )
 }
 
-function DesktopInUse({ className }: { className?: string }) {
-  const { inUseBy, status } = useDesktopPanel()
-  if (!inUseBy || status !== "connected") return null
+function ComputerBar() {
+  const panel = useDesktopPanel()
+  if (panel.status !== "connected" && panel.status !== "connecting") return null
+  const label = computerBarLabel(
+    panel.notice === "Reconnecting"
+      ? { phase: "reconnecting" }
+      : panel.status === "connecting"
+        ? { phase: "starting" }
+        : panel.control?.owner === "you"
+          ? { phase: "control" }
+          : panel.control?.owner === "bot"
+            ? { phase: "bot", botName: panel.control.name }
+            : { phase: "watching" }
+  )
+  const yours = panel.control?.owner === "you"
   return (
-    <p role="status" className={className}>
-      {inUseBy.name} is using the computer
-    </p>
+    <div className="flex shrink-0 items-center gap-2 border-t border-border bg-background px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <p
+        role="status"
+        className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+      >
+        {label}
+      </p>
+      {panel.copyText ? (
+        <Button variant="outline" size="sm" onClick={panel.dismissCopy}>
+          Copy from computer
+        </Button>
+      ) : null}
+      {yours ? (
+        <Button variant="outline" size="sm" onClick={panel.pasteClipboard}>
+          Paste
+        </Button>
+      ) : null}
+      {yours && panel.control?.resumeAvailable ? (
+        <Button size="sm" onClick={panel.resumeTask}>
+          Resume task
+        </Button>
+      ) : yours ? (
+        <Button variant="outline" size="sm" onClick={panel.handBack}>
+          Hand control back
+        </Button>
+      ) : (
+        <Button size="sm" onClick={panel.takeControl}>
+          Take control
+        </Button>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Computer actions"
+            />
+          }
+        >
+          <EllipsisIcon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            disabled={panel.status !== "connected"}
+            onClick={panel.pause}
+          >
+            Pause computer
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={panel.connect}>Reconnect</DropdownMenuItem>
+          <div className="p-1">
+            <DesktopResetDialog reset={panel.reset} />
+          </div>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   )
 }
 
@@ -473,7 +624,7 @@ function DesktopExhausted() {
 }
 
 function DesktopPlaceholder() {
-  const { status, notice, connect, reset } = useDesktopPanel()
+  const { status, notice, connect, reset, availability } = useDesktopPanel()
   if (status === "connected") return null
   return (
     <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
@@ -508,12 +659,23 @@ function DesktopPlaceholder() {
         <Button variant="outline" onClick={connect}>
           Resume computer
         </Button>
+      ) : status === "idle" ? (
+        <div className="flex flex-col items-center gap-3 px-4 text-center">
+          <p>
+            {availability === "running"
+              ? "The computer is on. Open the view when you want it."
+              : "The computer stays off until you start it."}
+          </p>
+          <Button onClick={connect}>{computerStartLabel(availability)}</Button>
+        </div>
       ) : (
         <div className="flex items-center gap-3" role="status">
           <Spinner />{" "}
           {status === "pausing"
             ? "Pausing computer…"
-            : "Connecting to computer…"}
+            : notice === "Reconnecting"
+              ? "Reconnecting"
+              : "Connecting to computer…"}
         </div>
       )}
     </div>
@@ -521,15 +683,8 @@ function DesktopPlaceholder() {
 }
 
 function DesktopPanel() {
-  const {
-    open,
-    toggle,
-    status,
-    attachScreen,
-    setInteractive,
-    fullscreen,
-    setFullscreen,
-  } = useDesktopPanel()
+  const { open, toggle, attachScreen, fullscreen, setFullscreen } =
+    useDesktopPanel()
   const isMobile = useIsMobile()
   const [panelSlot, setPanelSlot] = React.useState<HTMLDivElement | null>(null)
   const [dialogSlot, setDialogSlot] = React.useState<HTMLDivElement | null>(
@@ -541,8 +696,7 @@ function DesktopPanel() {
     const slot = dialogSlot ?? panelSlot
     if (!slot) return
     attachScreen(slot)
-    setInteractive(slot === dialogSlot)
-  }, [dialogSlot, panelSlot, attachScreen, setInteractive])
+  }, [dialogSlot, panelSlot, attachScreen])
 
   if (!open) return null
 
@@ -567,7 +721,7 @@ function DesktopPanel() {
             <DialogTitle className="min-w-0 flex-1 truncate p-0 text-sm">
               {title}
             </DialogTitle>
-            <DesktopControls />
+            <DesktopControls fullscreen />
           </DialogHeader>
           <DialogDescription className="sr-only">
             Your computer, shared by all your bots. Close this view to return to
@@ -577,7 +731,7 @@ function DesktopPanel() {
             <div ref={setDialogSlot} className="absolute inset-0" />
             <DesktopPlaceholder />
           </div>
-          <DesktopInUse className="shrink-0 border-t px-4 py-2 text-xs text-muted-foreground" />
+          <ComputerBar />
         </DialogContent>
       </Dialog>
     )
@@ -604,25 +758,17 @@ function DesktopPanel() {
               </span>
               <DesktopControls />
             </div>
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6">
-              <AspectRatio
-                ratio={4 / 3}
-                className="w-full max-w-2xl overflow-hidden rounded-2xl bg-background ring-1 ring-foreground/10"
-              >
-                <div ref={setPanelSlot} className="absolute inset-0" />
-                {status === "connected" ? (
-                  <DialogTrigger
-                    aria-label={`Open ${title} in fullscreen`}
-                    className="absolute inset-0 cursor-zoom-in rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                  />
-                ) : (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+                <AspectRatio
+                  ratio={4 / 3}
+                  className="w-full max-w-2xl overflow-hidden rounded-2xl bg-background ring-1 ring-foreground/10"
+                >
+                  <div ref={setPanelSlot} className="absolute inset-0" />
                   <DesktopPlaceholder />
-                )}
-              </AspectRatio>
-              <DesktopInUse className="text-xs text-muted-foreground" />
-              <p className="text-xs text-muted-foreground">
-                Open the screen to control the computer.
-              </p>
+                </AspectRatio>
+              </div>
+              {fullscreen ? null : <ComputerBar />}
             </div>
           </div>
           <DialogContent
@@ -637,7 +783,11 @@ function DesktopPanel() {
               Your computer, shared by all your bots. Close this view to return
               to the conversation.
             </DialogDescription>
-            <div ref={setDialogSlot} className="min-h-0 flex-1 bg-background" />
+            <div className="relative min-h-0 flex-1 bg-background">
+              <div ref={setDialogSlot} className="absolute inset-0" />
+              <DesktopPlaceholder />
+            </div>
+            <ComputerBar />
           </DialogContent>
         </Dialog>
       </ResizablePanel>

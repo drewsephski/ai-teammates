@@ -20,5 +20,12 @@ export const POST = apiRoute<Context>(async (caller, request, { params }) => {
   const url = new URL(desktopSocketUrl(request.headers, desktop.url))
   url.searchParams.set("ticket", ticket)
   // inUseBy: the bot whose turn holds the computer now, or null
-  return { missing: false, url: url.href, expiresAt, inUseBy: desktop.inUseBy }
+  // `control` is additive. Installed builds keep using `inUseBy` and this POST.
+  return {
+    missing: false,
+    url: url.href,
+    expiresAt,
+    inUseBy: desktop.inUseBy,
+    control: desktop.control,
+  }
 })

@@ -216,6 +216,16 @@ The web's `connectApp` server action takes the same optional `{ chatId, question
 
 Any desktop route, and account deletion, may return 409 `conflict` "The computer is busy with another operation. Try again shortly." while a long command runs on the shared computer (it was a 500 before). Retry after a moment.
 
+### Computer control (additive)
+
+Installed builds keep calling `POST /api/v1/chats/:chatId/desktop`, which still provisions. New builds read status first and start only from that POST.
+
+`GET /api/v1/chats/:chatId/computer` returns `{ computer: { state: "none" | "paused" | "running", missing, inUseBy, control } }`. It does not create or resume a computer. `state: "none"` means no computer row.
+
+`control` is `{ owner: "you" | "bot" | "none", chatId, botId, name, resumeAvailable }`. It is also added next to `inUseBy` on `GET /status`, `GET /computer`, and the desktop POST when a stream is returned. `inUseBy` stays a bot, or null when the person holds the computer, so older apps do not show a person as a bot.
+
+`POST /api/v1/chats/:chatId/computer/control` body `{ action: "take" | "release" | "resume" }` returns `{ control }`. Take control does not replace the sandbox. Resume posts one chat message and then frees the computer. Hand control back does not post. Take before a computer exists is 409 `conflict` "Your computer has not been provisioned yet."
+
 ### Phase 3: approvals
 
 `GET /api/v1/approvals` and `GET /api/v1/approvals/:id`: each approval gains:

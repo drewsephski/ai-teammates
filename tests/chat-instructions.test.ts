@@ -301,6 +301,7 @@ test("the computer is shared by the person's bots, who take turns", () => {
   assert.match(paid, /shared by all of their bots/)
   assert.match(paid, /~\/workspace\/<project>\//)
   assert.match(paid, /status busy with heldBy/)
+  assert.match(paid, /the person has the computer/)
   assert.match(paid, /may already be signed in/)
   assert.doesNotMatch(paid, /belongs to you alone/)
   const group = buildChatInstructions(

@@ -84,6 +84,21 @@ export async function getDesktopUrl(chatId: string) {
   return desktopOutcome(() => service.getDesktopUrl(who, chatId))
 }
 
+export async function getComputerStatus(chatId: string) {
+  const { userId } = await caller()
+  return desktopOutcome(() => service.getComputerStatus(userId, chatId))
+}
+
+export async function setComputerControl(
+  chatId: string,
+  action: "take" | "release" | "resume"
+) {
+  const { userId } = await caller()
+  return desktopOutcome(() =>
+    service.setComputerControl(userId, chatId, action)
+  )
+}
+
 export async function getComputerInUse(chatId: string) {
   const { userId } = await caller()
   return service.getComputerInUse(userId, chatId)

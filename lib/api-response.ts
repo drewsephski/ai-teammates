@@ -112,7 +112,9 @@ export function apiErrorResponse(error: unknown): {
     message === APPROVAL_EXPIRED_ERROR ||
     message === EMAIL_CHANGED_ERROR ||
     // A running command holds the shared computer; retrying works
-    message === SANDBOX_BUSY_ERROR
+    message === SANDBOX_BUSY_ERROR ||
+    // Take control before Start. The computer row does not exist yet.
+    message === "Your computer has not been provisioned yet."
   )
     return fail(409, "conflict", message)
   if (

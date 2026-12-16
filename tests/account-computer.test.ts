@@ -849,3 +849,77 @@ test("#34: a lease whose run died is released at once, and a free computer pause
   await computer.releaseComputerLease(free, "ai:run_next:0")
   await computer.releaseComputerLease(live, `ai:run_${live}:0`)
 })
+
+test("a person's lease is not a bot, and a bot cannot wait it out", async () => {
+  const user = "user_human"
+  await db.insert(schema.bots).values({
+    id: "bot_user_human",
+    userId: user,
+    name: "Bot",
+    job: "Helps",
+  })
+  await db.insert(schema.chats).values({
+    id: "chat_human",
+    userId: user,
+    kind: "direct",
+  })
+  await assert.rejects(
+    computer.takeHumanComputerLease(user, "chat_human"),
+    /not been provisioned/
+  )
+  const { provider, calls } = fakeProvider()
+  await computer.ensureAccountComputer(user, provider)
+  const taken = await computer.takeHumanComputerLease(user, "chat_human")
+  assert.equal(taken.replacedRunId, null)
+  assert.equal(taken.control.owner, "you")
+  assert.equal(await computer.computerInUseBy(user), null)
+
+  const sleeps: number[] = []
+  const busy = await computer.acquireComputerLease(
+    user,
+    { runKey: "ai:run_human:1", botId: "bot_user_human", chatId: "chat_human" },
+    {
+      waitMs: 60_000,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      },
+    }
+  )
+  assert.equal(busy.ok, false)
+  if (!busy.ok) assert.equal(busy.heldBy.name, "you")
+  assert.equal(sleeps.length, 0)
+
+  await computer.releaseHumanComputerLease(user)
+  assert.equal((await computer.readComputerControl(user)).owner, "none")
+  await computer.acquireComputerLease(
+    user,
+    {
+      runKey: "ai:run_agent:2",
+      botId: "bot_user_human",
+      chatId: "chat_human",
+    },
+    { waitMs: 0 }
+  )
+  const swapped = await computer.takeHumanComputerLease(user, "chat_human")
+  assert.equal(swapped.replacedRunId, "run_agent")
+  assert.equal(swapped.control.resumeAvailable, true)
+  // Releasing the old key no longer matches, so the person keeps the computer.
+  await computer.releaseComputerLease(user, "ai:run_agent:2")
+  assert.equal((await computer.readComputerControl(user)).owner, "you")
+  const kept = await computer.takeHumanComputerLease(user, "chat_human")
+  assert.equal(kept.replacedRunId, null)
+  assert.equal(kept.control.resumeAvailable, true)
+
+  calls.length = 0
+  assert.deepEqual(
+    await computer.pauseComputerIfLowAllowance(user, {
+      provider,
+      meter: async () => true,
+      remainingSeconds: async () => 0,
+      thresholdSeconds: Infinity,
+    }),
+    { paused: false, remainingSeconds: null }
+  )
+  assert.deepEqual(calls, [])
+  await computer.releaseHumanComputerLease(user)
+})
