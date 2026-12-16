@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { setTimeout as sleepFor } from "node:timers/promises"
 import * as Sentry from "@sentry/node"
 import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
@@ -7,8 +8,11 @@ import { bots, computers } from "@/db/schema"
 import {
   computerControlView,
   isHumanLease,
+  parseHumanLease,
+  resumeHandoff,
   takeControlDecision,
   type ComputerControl,
+  type HumanLeaseMode,
 } from "@/lib/computer-control-policy"
 import {
   isLeaseHolderGone,
@@ -421,19 +425,25 @@ export async function takeHumanComputerLease(
       .select({
         runKey: computers.leaseRunKey,
         chatId: computers.leaseChatId,
+        botId: computers.leaseBotId,
         expiresAt: computers.leaseExpiresAt,
       })
       .from(computers)
       .where(eq(computers.userId, userId))
       .for("update")
     if (!current) throw new Error("Your computer has not been provisioned yet.")
-    const decision = takeControlDecision(current, chatId, now)
+    const decision = takeControlDecision(
+      current,
+      chatId,
+      now,
+      randomUUID().replace(/-/g, "")
+    )
     const at = new Date(now)
     const expiry = leaseExpiry(now)
     await tx
       .update(computers)
       .set({
-        leaseBotId: null,
+        leaseBotId: decision.botId,
         leaseChatId: decision.chatId,
         leaseRunKey: decision.runKey,
         leaseExpiresAt: expiry,
@@ -468,10 +478,96 @@ export async function renewHumanComputerLease(
   return renewComputerLease(userId, held.runKey, now)
 }
 
-// The last viewer leaving frees the computer. An agent lease is not cleared.
-export async function releaseHumanComputerLease(userId: string) {
+// This turn still holds the computer. A human lease, a different turn, or a
+// read that fails the caller is not held: in-flight work must stop.
+export async function computerLeaseHeld(
+  userId: string,
+  runKey: string,
+  now = Date.now()
+) {
   const held = await holderOf(userId)
-  if (!held?.runKey || !isHumanLease(held.runKey)) return false
+  return (
+    !!held?.runKey &&
+    held.runKey === runKey &&
+    !!held.expiresAt &&
+    held.expiresAt.getTime() > now
+  )
+}
+
+// One winner moves an interrupted lease to `resuming` and returns the chat,
+// the bot, and the stable message id. A lease already resuming returns the
+// same id so a retry posts the same message. Anything else returns null.
+export async function claimHumanResume(userId: string, now = Date.now()) {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        runKey: computers.leaseRunKey,
+        chatId: computers.leaseChatId,
+        botId: computers.leaseBotId,
+        expiresAt: computers.leaseExpiresAt,
+      })
+      .from(computers)
+      .where(eq(computers.userId, userId))
+      .for("update")
+    if (!current?.runKey) return null
+    const handoff = resumeHandoff(
+      {
+        runKey: current.runKey,
+        chatId: current.chatId,
+        botId: current.botId,
+        name: null,
+        expiresAt: current.expiresAt,
+      },
+      now
+    )
+    if (!handoff) return null
+    if (handoff.fromKey !== handoff.resumingKey) {
+      const [updated] = await tx
+        .update(computers)
+        .set({ leaseRunKey: handoff.resumingKey, updatedAt: new Date(now) })
+        .where(
+          and(
+            eq(computers.userId, userId),
+            eq(computers.leaseRunKey, handoff.fromKey)
+          )
+        )
+        .returning({ userId: computers.userId })
+      if (!updated) return null
+    }
+    return handoff
+  })
+}
+
+// The resume message did not land. Put the interrupted lease back so a retry
+// can post the same message id.
+export async function restoreHumanResume(
+  userId: string,
+  handoff: { fromKey: string; resumingKey: string }
+) {
+  if (handoff.fromKey === handoff.resumingKey) return false
+  const [restored] = await db
+    .update(computers)
+    .set({ leaseRunKey: handoff.fromKey, updatedAt: new Date() })
+    .where(
+      and(
+        eq(computers.userId, userId),
+        eq(computers.leaseRunKey, handoff.resumingKey)
+      )
+    )
+    .returning({ userId: computers.userId })
+  return !!restored
+}
+
+// The last viewer leaving frees an idle computer. An interrupted task stays
+// until Resume or the lease lapses, and an agent lease stays with its turn.
+// `release` from the control bar also clears an interrupted lease.
+export async function releaseHumanComputerLease(
+  userId: string,
+  modes: readonly HumanLeaseMode[] = ["idle"]
+) {
+  const held = await holderOf(userId)
+  const human = parseHumanLease(held?.runKey)
+  if (!held?.runKey || !human || !modes.includes(human.mode)) return false
   await releaseComputerLease(userId, held.runKey)
   return true
 }

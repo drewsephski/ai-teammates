@@ -30,22 +30,35 @@ export type ComputerControl = {
   resumeAvailable: boolean
 }
 
-export type HumanLeaseMode = "idle" | "interrupted"
+export type HumanLeaseMode = "idle" | "interrupted" | "resuming"
 
-const HUMAN_LEASE = /^human:([^:]+):(idle|interrupted)$/
+// Token is one takeover. Resume uses it as the chat message id, so a repeat
+// of the same handoff cannot post a second message. Chat ids have no colons.
+const HUMAN_LEASE =
+  /^human:([^:]+):(idle|interrupted|resuming)(?::([A-Za-z0-9_-]+))?$/
 
-export function humanLeaseKey(chatId: string, mode: HumanLeaseMode) {
-  return `human:${chatId}:${mode}`
+export function humanLeaseKey(
+  chatId: string,
+  mode: HumanLeaseMode,
+  token?: string
+) {
+  const base = `human:${chatId}:${mode}`
+  return token ? `${base}:${token}` : base
 }
 
 export function parseHumanLease(runKey: string | null | undefined): {
   chatId: string
   mode: HumanLeaseMode
+  token?: string
 } | null {
   if (!runKey) return null
   const match = HUMAN_LEASE.exec(runKey)
   if (!match?.[1] || !match[2]) return null
-  return { chatId: match[1], mode: match[2] as HumanLeaseMode }
+  return {
+    chatId: match[1],
+    mode: match[2] as HumanLeaseMode,
+    ...(match[3] && { token: match[3] }),
+  }
 }
 
 export function isHumanLease(runKey: string | null | undefined) {
@@ -122,17 +135,26 @@ export function takeControlDecision(
   current: {
     runKey: string | null
     chatId: string | null
+    botId?: string | null
     expiresAt: Date | null
   },
   viewerChatId: string,
-  now: number
-): { runKey: string; chatId: string; replacedRunId: string | null } {
+  now: number,
+  // New leases only. An existing human lease keeps its token.
+  token?: string
+): {
+  runKey: string
+  chatId: string
+  botId: string | null
+  replacedRunId: string | null
+} {
   const active = !!current.runKey && leaseActive(current.expiresAt, now)
   if (active && current.runKey && isHumanLease(current.runKey)) {
     const human = parseHumanLease(current.runKey)
     return {
       runKey: current.runKey,
       chatId: current.chatId ?? human?.chatId ?? viewerChatId,
+      botId: current.botId ?? null,
       replacedRunId: null,
     }
   }
@@ -141,16 +163,55 @@ export function takeControlDecision(
   if (agentRunId) {
     const chatId = current.chatId ?? viewerChatId
     return {
-      runKey: humanLeaseKey(chatId, "interrupted"),
+      runKey: humanLeaseKey(chatId, "interrupted", token),
       chatId,
+      // The bot that was mid-task. Resume addresses that bot, not whoever
+      // happens to be first in the chat.
+      botId: current.botId ?? null,
       replacedRunId: agentRunId,
     }
   }
   return {
-    runKey: humanLeaseKey(viewerChatId, "idle"),
+    runKey: humanLeaseKey(viewerChatId, "idle", token),
     chatId: viewerChatId,
+    botId: null,
     replacedRunId: null,
   }
+}
+
+// One handoff per interrupted lease. `messageId` is stable for the token, so
+// posting it again is the same chat message. A second caller sees `resuming`
+// and posts that same id instead of minting another.
+export function resumeHandoff(
+  lease: LeaseView,
+  now: number
+): {
+  chatId: string
+  botId: string | null
+  messageId: string
+  fromKey: string
+  resumingKey: string
+} | null {
+  if (!lease.runKey || !leaseActive(lease.expiresAt, now)) return null
+  const human = parseHumanLease(lease.runKey)
+  if (!human || (human.mode !== "interrupted" && human.mode !== "resuming"))
+    return null
+  const chatId = lease.chatId ?? human.chatId
+  return {
+    chatId,
+    botId: lease.botId,
+    messageId: `handback_${human.token ?? chatId}`,
+    fromKey: lease.runKey,
+    resumingKey:
+      human.mode === "resuming"
+        ? lease.runKey
+        : humanLeaseKey(chatId, "resuming", human.token),
+  }
+}
+
+// Clipboard text crosses only while the person holds the computer.
+export function clipboardSyncAllowed(owner: ControlOwner | null | undefined) {
+  return owner === "you"
 }
 
 // Resume task posts one attended message. Hand control back does not.
@@ -182,9 +243,11 @@ export function computerBarLabel(input: {
 // A 4410 close (Hobby's session cap) reconnects once. 4429 and 4503 stay manual.
 export function sessionCloseRetry(
   code: number | undefined,
-  alreadyTried: boolean
+  alreadyTried: boolean,
+  // An explicit pause also closes with 4410. Reconnecting would resume it.
+  pausedByPerson = false
 ): "reconnect" | "stop" {
-  if (code !== 4410 || alreadyTried) return "stop"
+  if (pausedByPerson || code !== 4410 || alreadyTried) return "stop"
   return "reconnect"
 }
 

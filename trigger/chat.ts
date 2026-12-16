@@ -152,6 +152,7 @@ import { assertComputerLoginReady } from "@/lib/computer-login-policy"
 import { chatPreview } from "@/lib/chat-preview"
 import {
   acquireComputerLease,
+  computerLeaseHeld,
   ensureAccountComputer,
   pauseComputerIfLowAllowance,
   releaseComputerLease,
@@ -635,6 +636,15 @@ export const chatAgent = chat
         },
         // The lease lapses two minutes after the last call ends, never sooner
         afterCall: () => renewComputerLease(userId, turnModelUsage.usageKey),
+        // A person taking the computer changes the lease key. Cancel is not
+        // what stops a click or a command that has already started.
+        stillHeld: async () => {
+          try {
+            return await computerLeaseHeld(userId, turnModelUsage.usageKey)
+          } catch {
+            return false
+          }
+        },
         // Saved API keys are environment variables in bash, and redacted
         // from everything the model reads back
         secretEnv: () => loadUserSecretEnv(userId),

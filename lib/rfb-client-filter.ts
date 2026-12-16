@@ -6,9 +6,17 @@
 import { CLIPBOARD_TEXT_MAX_BYTES } from "@/lib/computer-control-policy"
 
 type Phase =
-  "version" | "security" | "vncAuth" | "clientInit" | "messages" | "passthrough"
+  "version" | "security" | "vncAuth" | "clientInit" | "messages" | "drop"
 
-type Step = { consumed: number; forward?: Uint8Array; phase: Phase }
+// `skip` is the rest of a message whose length we know and must not forward.
+// `drop` is a byte we cannot frame: everything after it is discarded, because
+// forwarding it would let a key or a paste through.
+type Step = {
+  consumed: number
+  forward?: Uint8Array
+  phase: Phase
+  skip?: number
+}
 
 const textEncoder = new TextEncoder()
 
@@ -34,7 +42,9 @@ function isInput(type: number) {
   return type === 4 || type === 5 || type === 6 || type === 255
 }
 
-function messageLength(buf: Uint8Array): number | null | "passthrough" {
+function messageLength(
+  buf: Uint8Array
+): number | null | "drop" | { skip: number } {
   const type = buf[0]!
   if (type === 0) return buf.length >= 20 ? 20 : null
   if (type === 2) {
@@ -50,9 +60,10 @@ function messageLength(buf: Uint8Array): number | null | "passthrough" {
     if (buf.length < 8) return null
     const declared = i32(buf, 4)
     const size = Math.abs(declared)
-    // A length this large is not a clipboard. Stop parsing rather than wait.
-    if (size > 1024 * 1024) return "passthrough"
     const length = 8 + size
+    // Larger than a paste we would accept. Skip those bytes; do not buffer
+    // them and do not switch to forwarding the rest of the stream.
+    if (size > CLIPBOARD_TEXT_MAX_BYTES) return { skip: length }
     return buf.length >= length ? length : null
   }
   if (type === 150) return buf.length >= 10 ? 10 : null
@@ -72,22 +83,17 @@ function messageLength(buf: Uint8Array): number | null | "passthrough" {
   if (type === 255) {
     if (buf.length < 2) return null
     // QEMU extended key event. Any other subtype is not a length we know.
-    if (buf[1] !== 0) return "passthrough"
+    if (buf[1] !== 0) return "drop"
     return buf.length >= 12 ? 12 : null
   }
-  return "passthrough"
+  return "drop"
 }
 
 function next(buf: Uint8Array, phase: Phase, allowInput: boolean): Step | null {
   if (phase === "version") {
     if (buf.length < 12) return null
     const head = new TextDecoder("latin1").decode(buf.subarray(0, 12))
-    if (!head.startsWith("RFB "))
-      return {
-        consumed: buf.length,
-        forward: copy(buf, 0, buf.length),
-        phase: "passthrough",
-      }
+    if (!head.startsWith("RFB ")) return { consumed: buf.length, phase: "drop" }
     return { consumed: 12, forward: copy(buf, 0, 12), phase: "security" }
   }
   if (phase === "security") {
@@ -96,11 +102,7 @@ function next(buf: Uint8Array, phase: Phase, allowInput: boolean): Step | null {
     const forward = copy(buf, 0, 1)
     if (chosen === 1) return { consumed: 1, forward, phase: "clientInit" }
     if (chosen === 2) return { consumed: 1, forward, phase: "vncAuth" }
-    return {
-      consumed: buf.length,
-      forward: copy(buf, 0, buf.length),
-      phase: "passthrough",
-    }
+    return { consumed: buf.length, phase: "drop" }
   }
   if (phase === "vncAuth") {
     if (buf.length < 16) return null
@@ -113,12 +115,15 @@ function next(buf: Uint8Array, phase: Phase, allowInput: boolean): Step | null {
   if (!buf.length) return null
   const length = messageLength(buf)
   if (length === null) return null
-  if (length === "passthrough")
+  if (length === "drop") return { consumed: buf.length, phase: "drop" }
+  if (typeof length === "object") {
+    const consumed = Math.min(buf.length, length.skip)
     return {
-      consumed: buf.length,
-      forward: copy(buf, 0, buf.length),
-      phase: "passthrough",
+      consumed,
+      phase: "messages",
+      skip: length.skip - consumed,
     }
+  }
   const type = buf[0]!
   let drop = !allowInput && isInput(type)
   if (type === 6 && length - 8 > CLIPBOARD_TEXT_MAX_BYTES) drop = true
@@ -133,26 +138,30 @@ function next(buf: Uint8Array, phase: Phase, allowInput: boolean): Step | null {
 export function createRfbClientFilter() {
   let phase: Phase = "version"
   let pending = new Uint8Array(0)
+  let skip = 0
   return {
     push(chunk: Uint8Array, allowInput: boolean) {
-      if (phase === "passthrough") return chunk
+      if (phase === "drop") return new Uint8Array(0)
       const joined = new Uint8Array(pending.length + chunk.length)
       joined.set(pending)
       joined.set(chunk, pending.length)
       pending = joined
+      if (skip > 0 && pending.length) {
+        const eat = Math.min(skip, pending.length)
+        pending = pending.subarray(eat)
+        skip -= eat
+      }
       const parts: Uint8Array[] = []
-      while (true) {
-        if (phase === "passthrough") break
+      while (pending.length && skip === 0) {
+        if (phase === "drop") break
         const step = next(pending, phase, allowInput)
         if (!step) break
         if (step.forward?.length) parts.push(step.forward)
         pending = pending.subarray(step.consumed)
         phase = step.phase
+        if (step.skip) skip += step.skip
       }
-      if (phase === "passthrough" && pending.length) {
-        parts.push(pending)
-        pending = new Uint8Array(0)
-      }
+      if (phase === "drop") pending = new Uint8Array(0)
       const size = parts.reduce((sum, part) => sum + part.length, 0)
       const out = new Uint8Array(size)
       let offset = 0

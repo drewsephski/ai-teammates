@@ -41,8 +41,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useIsMobile } from "@/hooks/use-mobile"
 import {
+  clampClipboardText,
   computerBarLabel,
   computerStartLabel,
+  sessionCloseRetry,
   type ComputerControl,
 } from "@/lib/computer-control-policy"
 import {
@@ -162,8 +164,10 @@ function DesktopPanelProvider({
   // Only the latest connection attempt may report its status
   const attemptRef = React.useRef(0)
   const toggleRequestRef = React.useRef(0)
-  // One automatic reconnect per 4410, then the person uses Reconnect
+  // One automatic reconnect per 4410, then the person uses Reconnect.
+  // An explicit pause also closes with 4410 and must not resume the computer.
   const endedRetryRef = React.useRef(false)
+  const pausedByPersonRef = React.useRef(false)
   const connectRef = React.useRef<(() => Promise<void>) | null>(null)
 
   const getScreen = React.useCallback(() => {
@@ -216,7 +220,11 @@ function DesktopPanelProvider({
       rfb.background = "transparent"
       rfb.viewOnly = !interactiveRef.current
       rfb.addEventListener("clipboard", (event: Event) => {
-        const text = (event as CustomEvent<{ text: string }>).detail?.text ?? ""
+        // Only while this viewer may type. A bot's copy stays on the computer.
+        if (!interactiveRef.current) return
+        const text = clampClipboardText(
+          (event as CustomEvent<{ text: string }>).detail?.text ?? ""
+        )
         if (!text) return
         // Never log the text. Fall back to a button when the write is blocked.
         void navigator.clipboard.writeText(text).then(
@@ -243,7 +251,13 @@ function DesktopPanelProvider({
           setNotice(null)
           setStatus("exhausted")
           refreshTime()
-        } else if (kind === "ended" && !endedRetryRef.current) {
+        } else if (
+          sessionCloseRetry(
+            closeCode,
+            endedRetryRef.current,
+            pausedByPersonRef.current
+          ) === "reconnect"
+        ) {
           endedRetryRef.current = true
           setNotice("Reconnecting")
           void connectRef.current?.()
@@ -327,6 +341,8 @@ function DesktopPanelProvider({
 
   const openForLogin = React.useCallback(async () => {
     // Signing in is an explicit start, and the person needs the keys.
+    pausedByPersonRef.current = false
+    endedRetryRef.current = false
     setOpen(true)
     setFullscreen(true)
     await connect()
@@ -334,10 +350,12 @@ function DesktopPanelProvider({
   }, [connect, changeControl])
 
   const pause = React.useCallback(async () => {
+    pausedByPersonRef.current = true
     setStatus("pausing")
     try {
       const result = await pauseDesktop(chatId)
       if (!result.ok) {
+        pausedByPersonRef.current = false
         setStatus(rfbRef.current ? "connected" : "disconnected")
         toast.add({
           type: "error",
@@ -352,6 +370,7 @@ function DesktopPanelProvider({
       setInUseBy(null)
       setStatus("paused")
     } catch {
+      pausedByPersonRef.current = false
       setStatus(rfbRef.current ? "connected" : "disconnected")
       toast.add({
         type: "error",
@@ -398,7 +417,7 @@ function DesktopPanelProvider({
         },
         () => {}
       )
-    }, 15_000)
+    }, 2_000)
     return () => clearInterval(timer)
   }, [chatId, open, status])
 
@@ -430,6 +449,7 @@ function DesktopPanelProvider({
       copyText,
       connect: () => {
         endedRetryRef.current = false
+        pausedByPersonRef.current = false
         void connect()
       },
       takeControl: () => void changeControl("take"),
@@ -440,7 +460,8 @@ function DesktopPanelProvider({
         if (!rfb || control?.owner !== "you") return
         void navigator.clipboard.readText().then(
           (text) => {
-            if (text) rfb.clipboardPasteFrom(text)
+            const clipped = clampClipboardText(text)
+            if (clipped) rfb.clipboardPasteFrom(clipped)
           },
           () => {}
         )

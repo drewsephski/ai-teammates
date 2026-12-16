@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto"
-
 import * as Sentry from "@sentry/nextjs"
 import {
   ApiError as TriggerApiError,
@@ -25,19 +23,22 @@ import { delegationSourceId } from "@/lib/chat-origin"
 import { chatTurnState } from "@/lib/chat-turn"
 import {
   accountComputerId,
+  claimHumanResume,
   computerInUseBy,
   ensureAccountComputer,
   pauseAccountComputer,
   readComputerControl,
+  releaseComputerLease,
   releaseHumanComputerLease,
   releaseLeaseHeldBy,
   resetAccountComputer,
+  restoreHumanResume,
   takeHumanComputerLease,
   touchComputer,
 } from "@/lib/account-computer"
 import {
   computerControlActionSchema,
-  resumeTaskMessage,
+  RESUME_TASK_TEXT,
   type ComputerControlAction,
 } from "@/lib/computer-control-policy"
 import { getComputerInfo } from "@/lib/e2b"
@@ -297,16 +298,26 @@ export async function setComputerControl(
     return { control: taken.control }
   }
   if (chosen === "release") {
-    await releaseHumanComputerLease(userId)
+    // Idle or interrupted. A resume already in flight keeps its key.
+    await releaseHumanComputerLease(userId, ["idle", "interrupted"])
     return { control: await readComputerControl(userId) }
   }
-  const before = await readComputerControl(userId)
-  const message = resumeTaskMessage(before)
-  if (message) {
-    await (deps.postMessage ?? postChatMessage)(message.chatId, {
-      id: `handback_${randomUUID()}`,
-      text: message.text,
-    })
+  const claimed = await claimHumanResume(userId)
+  if (claimed) {
+    try {
+      await (deps.postMessage ?? postChatMessage)(
+        claimed.chatId,
+        { id: claimed.messageId, text: RESUME_TASK_TEXT },
+        { botId: claimed.botId ?? undefined, once: true }
+      )
+    } catch (error) {
+      await restoreHumanResume(userId, claimed).catch((restoreError: unknown) =>
+        Sentry.captureException(restoreError, { extra: { chatId } })
+      )
+      throw error
+    }
+    await releaseComputerLease(userId, claimed.resumingKey)
+    return { control: await readComputerControl(userId) }
   }
   await releaseHumanComputerLease(userId)
   return { control: await readComputerControl(userId) }

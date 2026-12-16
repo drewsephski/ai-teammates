@@ -63,23 +63,40 @@ export function bridgeDesktop(
     onUpstreamClosed: () => Promise<DesktopClose | undefined>
     graceMs?: number
     // When this returns false, key, pointer and client cut text are dropped.
-    // Omitted: every client byte is forwarded, which is what older callers do.
-    allowInput?: () => boolean
+    // A rejected read is treated as false. Omitted: every client byte is
+    // forwarded, which is what older callers do.
+    allowInput?: () => boolean | Promise<boolean>
   }
 ) {
   const incoming = createWebSocketStream(viewer)
   const outgoing = createWebSocketStream(upstream)
+  let finished = false
   if (options.allowInput) {
     const filter = createRfbClientFilter()
     const allowInput = options.allowInput
+    // Chunks stay in order. A slow permission read must not let a later
+    // chunk pass an earlier one.
+    let tail = Promise.resolve()
     incoming.on("data", (chunk: Buffer) => {
-      const filtered = filter.push(chunk, allowInput())
-      if (filtered.length) outgoing.write(filtered)
+      const bytes = new Uint8Array(chunk)
+      tail = tail
+        .then(async () => {
+          if (finished) return
+          let allow = false
+          try {
+            allow = await allowInput()
+          } catch {
+            allow = false
+          }
+          if (finished) return
+          const filtered = filter.push(bytes, allow)
+          if (filtered.length) outgoing.write(filtered)
+        })
+        .catch(() => {})
     })
   } else incoming.pipe(outgoing, { end: false })
   outgoing.pipe(incoming, { end: false })
 
-  let finished = false
   const finish = (close?: DesktopClose) => {
     if (finished) return
     finished = true

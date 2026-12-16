@@ -89,6 +89,32 @@ test("a short call never shortens a long call's lease in the same step", async (
   assert.equal(holds[2], 0)
 })
 
+test("a call stops before the computer when the lease is no longer this turn's", async () => {
+  let renewed = 0
+  const set = tools.createSandboxTools(async () => "sbx_taken", open, {
+    stillHeld: async () => false,
+    afterCall: () => void renewed++,
+  })
+  const ran = await set.bash.execute!({ command: "ls", timeout: 60 }, call)
+  assert.deepEqual(ran, { status: "busy", heldBy: "you" })
+  const clicked = await set.mouseClick.execute!(
+    { x: 1, y: 1, button: "left", double: false },
+    call
+  )
+  assert.deepEqual(clicked, { status: "busy", heldBy: "you" })
+  assert.equal(renewed, 0)
+})
+
+test("a lease read that fails stops the call", async () => {
+  const set = tools.createSandboxTools(async () => "sbx_taken", open, {
+    stillHeld: async () => {
+      throw new Error("database unavailable")
+    },
+  })
+  const ran = await set.bash.execute!({ command: "ls", timeout: 60 }, call)
+  assert.deepEqual(ran, { status: "busy", heldBy: "you" })
+})
+
 test("a busy call doesn't renew a lease it never had", async () => {
   let renewed = 0
   const set = tools.createSandboxTools(
