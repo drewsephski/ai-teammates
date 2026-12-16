@@ -83,12 +83,45 @@ test("a cut text over the cap is dropped without eating the next frame", () => {
   )
 })
 
-test("an unknown client byte stops parsing and still forwards what follows", () => {
+test("an unknown client byte is dropped, and so is every byte after it", () => {
   const filter = createRfbClientFilter()
-  const after = Uint8Array.from([9, 9, 9, key[0]!, key[1]!])
+  const after = Uint8Array.from([9, 9, 9, ...key])
   const sent = concat(handshake, Uint8Array.from([7]), after)
-  const forwarded = feed(filter, sent, false)
-  assert.deepEqual(forwarded, sent)
+  assert.deepEqual(feed(filter, sent, false), handshake)
+  // A later allow does not reopen a stream we can no longer frame.
+  assert.equal(filter.push(Uint8Array.from(key), true).length, 0)
+})
+
+test("a cut text whose length we will not buffer is skipped, not forwarded", () => {
+  const filter = createRfbClientFilter()
+  const declared = CLIPBOARD_TEXT_MAX_BYTES + 4
+  const header = new Uint8Array(8)
+  header[0] = 6
+  header[4] = (declared >>> 24) & 0xff
+  header[5] = (declared >>> 16) & 0xff
+  header[6] = (declared >>> 8) & 0xff
+  header[7] = declared & 0xff
+  const sent = concat(
+    handshake,
+    header,
+    new Uint8Array(declared),
+    Uint8Array.from(framebuffer),
+    Uint8Array.from(key)
+  )
+  assert.deepEqual(
+    feed(filter, sent, true),
+    concat(handshake, Uint8Array.from(framebuffer), Uint8Array.from(key))
+  )
+})
+
+test("an unknown QEMU subtype does not let a key through", () => {
+  const filter = createRfbClientFilter()
+  const sent = concat(
+    handshake,
+    Uint8Array.from([255, 1]),
+    Uint8Array.from(key)
+  )
+  assert.deepEqual(feed(filter, sent, true), handshake)
 })
 
 test("server bytes are not this filter's job", () => {

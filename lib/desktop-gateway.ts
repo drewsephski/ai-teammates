@@ -11,6 +11,7 @@ import {
   renewHumanComputerLease,
   touchComputer,
 } from "@/lib/account-computer"
+import { createDesktopInputGate } from "@/lib/desktop-input-gate"
 import { desktopAuth } from "@/lib/desktop-gateway-auth"
 import { TicketReplayGuard, verifyDesktopTicket } from "@/lib/desktop-ticket"
 import { db } from "@/db"
@@ -135,29 +136,11 @@ export async function upgradeDesktop(
       sockets.handleUpgrade(request, socket, head, (viewer) => {
         client = viewer
         openViewers.set(userId, (openViewers.get(userId) ?? 0) + 1)
-        // Fail closed until the lease is known, so a bot's turn isn't typed over.
-        let inputAllowed = false
-        let inputChecked = 0
-        let inputCheck: Promise<void> | null = null
-        const refreshInput = () => {
-          const age = Date.now() - inputChecked
-          if (inputCheck || age < 400) return
-          inputCheck = readComputerControl(userId)
-            .then((control) => {
-              inputAllowed = control.owner !== "bot"
-              inputChecked = Date.now()
-            })
-            .catch(() => {})
-            .finally(() => {
-              inputCheck = null
-            })
-        }
-        void readComputerControl(userId)
-          .then((control) => {
-            inputAllowed = control.owner !== "bot"
-            inputChecked = Date.now()
-          })
-          .catch(() => {})
+        // Fail closed until the lease is known, and again whenever a read
+        // fails. An allow is not cached: the next chunk reads the lease.
+        const input = createDesktopInputGate(() =>
+          readComputerControl(userId).then((control) => control.owner !== "bot")
+        )
         bridge = bridgeDesktop(viewer, upstream, {
           // The provider ended the stream: its timeout paused the computer,
           // most likely because the allowance ran out. Meter, then say which.
@@ -175,10 +158,7 @@ export async function upgradeDesktop(
                   : "ended",
             })
           },
-          allowInput: () => {
-            refreshInput()
-            return inputAllowed
-          },
+          allowInput: () => input.allowed(),
         })
         let timer: ReturnType<typeof setTimeout> | undefined
         let closed = false
@@ -219,7 +199,9 @@ export async function upgradeDesktop(
             return
           }
           openViewers.delete(userId)
-          // The last screen left. An agent lease stays with its turn.
+          // The last screen on this process left. An agent lease stays with
+          // its turn. An interrupted task stays too, so Resume still finds it
+          // after a blip; only an idle human lease is cleared.
           void releaseHumanComputerLease(userId).catch(() => {})
         })
       })

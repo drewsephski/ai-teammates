@@ -921,5 +921,54 @@ test("a person's lease is not a bot, and a bot cannot wait it out", async () => 
     { paused: false, remainingSeconds: null }
   )
   assert.deepEqual(calls, [])
-  await computer.releaseHumanComputerLease(user)
+  await computer.releaseHumanComputerLease(user, ["idle", "interrupted"])
+})
+
+test("resume is claimed once, keeps the bot, and a failed post can be retried", async () => {
+  const user = "user_resume"
+  await db.insert(schema.bots).values({
+    id: "bot_user_resume",
+    userId: user,
+    name: "Bot",
+    job: "Helps",
+  })
+  await db.insert(schema.chats).values({
+    id: "chat_resume",
+    userId: user,
+    kind: "direct",
+  })
+  const { provider } = fakeProvider()
+  await computer.ensureAccountComputer(user, provider)
+  await computer.acquireComputerLease(
+    user,
+    {
+      runKey: "ai:run_resume:1",
+      botId: "bot_user_resume",
+      chatId: "chat_resume",
+    },
+    { waitMs: 0 }
+  )
+  await computer.takeHumanComputerLease(user, "chat_watch")
+  const [row] = await db
+    .select({ botId: schema.computers.leaseBotId })
+    .from(schema.computers)
+    .where(eq(schema.computers.userId, user))
+  assert.equal(row?.botId, "bot_user_resume")
+
+  const [first, second] = await Promise.all([
+    computer.claimHumanResume(user),
+    computer.claimHumanResume(user),
+  ])
+  assert.ok(first)
+  assert.ok(second)
+  assert.equal(first.messageId, second.messageId)
+  assert.equal(first.chatId, "chat_resume")
+  assert.equal(first.botId, "bot_user_resume")
+  assert.equal(first.resumingKey, second.resumingKey)
+
+  assert.equal(await computer.restoreHumanResume(user, first), true)
+  const retried = await computer.claimHumanResume(user)
+  assert.equal(retried?.messageId, first.messageId)
+  await computer.releaseComputerLease(user, retried!.resumingKey)
+  assert.equal((await computer.readComputerControl(user)).owner, "none")
 })

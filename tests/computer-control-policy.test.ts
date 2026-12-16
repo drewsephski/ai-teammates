@@ -11,6 +11,7 @@ import {
   computerStartLabel,
   humanLeaseKey,
   isHumanLease,
+  resumeHandoff,
   resumeTaskMessage,
   sessionCloseRetry,
   takeControlDecision,
@@ -201,9 +202,49 @@ test("start labels stay distinct from resume task", () => {
 test("only a 4410 close reconnects, and only once", () => {
   assert.equal(sessionCloseRetry(4410, false), "reconnect")
   assert.equal(sessionCloseRetry(4410, true), "stop")
+  assert.equal(sessionCloseRetry(4410, false, true), "stop")
   assert.equal(sessionCloseRetry(4429, false), "stop")
   assert.equal(sessionCloseRetry(4503, false), "stop")
   assert.equal(sessionCloseRetry(1006, false), "stop")
+})
+
+test("resume names the interrupted chat and bot, and repeats the same message id", () => {
+  const token = "take1"
+  const decision = takeControlDecision(
+    {
+      runKey: "ai:run_9:3",
+      chatId: "chat_work",
+      botId: "bot_quill",
+      expiresAt: later,
+    },
+    "chat_watch",
+    now,
+    token
+  )
+  assert.equal(decision.chatId, "chat_work")
+  assert.equal(decision.botId, "bot_quill")
+  assert.equal(decision.replacedRunId, "run_9")
+  const lease = {
+    runKey: decision.runKey,
+    chatId: decision.chatId,
+    botId: decision.botId,
+    name: null,
+    expiresAt: later,
+  }
+  const first = resumeHandoff(lease, now)
+  const again = resumeHandoff({ ...lease, runKey: first!.resumingKey }, now)
+  assert.equal(first?.chatId, "chat_work")
+  assert.equal(first?.botId, "bot_quill")
+  assert.equal(first?.messageId, `handback_${token}`)
+  assert.equal(again?.messageId, first?.messageId)
+  assert.equal(again?.resumingKey, first?.resumingKey)
+  assert.equal(
+    resumeHandoff(
+      { ...lease, runKey: humanLeaseKey("chat_work", "idle", token) },
+      now
+    ),
+    null
+  )
 })
 
 test("clipboard text is capped on a character boundary", () => {
