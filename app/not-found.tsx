@@ -21,8 +21,12 @@ export const metadata: Metadata = {
 
 export default function NotFound() {
   return (
-    <div className={`${styles.landing} ${botFont.variable}`}>
-      <main className={`${styles.container} ${styles.final}`}>
+    <div
+      className={`${styles.landing} ${styles.notFoundPage} ${botFont.variable}`}
+    >
+      <main
+        className={`${styles.container} ${styles.final} ${styles.notFoundMain}`}
+      >
         <h1 className={styles.notFoundTitle}>Page not found</h1>
         <p>This page doesn&apos;t exist or has moved.</p>
         <div className={styles.actions}>
