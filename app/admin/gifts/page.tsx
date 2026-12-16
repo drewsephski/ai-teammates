@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import { currentUser } from "@clerk/nextjs/server"
+import { auth, currentUser } from "@clerk/nextjs/server"
 import { ArrowLeftIcon } from "lucide-react"
 
 import { GiftAdmin } from "@/components/gift/gift-admin"
@@ -15,6 +15,9 @@ export const metadata: Metadata = {
 }
 
 export default async function GiftAdminPage() {
+  const session = await auth()
+  if (!session.isAuthenticated)
+    return session.redirectToSignIn({ returnBackUrl: "/admin/gifts" })
   if (!isAdminUser(await currentUser())) notFound()
 
   return (

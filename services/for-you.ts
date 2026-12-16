@@ -336,7 +336,10 @@ async function runScan({ userId, has }: Caller, now: Date) {
     .orderBy(asc(bots.createdAt))
   if (!accounts.length) return { reason: "no-apps" as const }
   const usage = await getUsage(userId)
-  if (!has({ feature: "bots" }) || usage.remaining.ai < FOR_YOU_MODEL_BUDGET)
+  if (
+    (!has({ feature: "bots" }) && !usage.gift) ||
+    usage.remaining.ai < FOR_YOU_MODEL_BUDGET
+  )
     return { reason: "usage" as const }
   const eligible = (
     usage.tier === "free" ? owned.slice(0, planLimits.free.bots) : owned

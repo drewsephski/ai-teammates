@@ -122,6 +122,7 @@ type GiftState = {
   expiresAt: Date
   revokedAt: Date | null
   claimedBy: string | null
+  endsAt?: Date | null
 }
 
 export type GiftStatus = "available" | "claimed" | "expired" | "revoked"
@@ -222,10 +223,13 @@ export const giftMessages = {
   revoked: "This gift is no longer available.",
   expired: "This gift link has expired.",
   claimed: "This gift has already been claimed.",
+  ended: "Your gifted Pro access has ended.",
+  capacity:
+    "There isn't enough room for all the starter bots. Free up space on your team and try again.",
   wrongEmail:
     "This gift is for a different email address. Sign in with the address it was sent to.",
   hasPro:
-    "Your account already has Krafty Pro. Pass this gift on, or claim it after your plan ends.",
+    "Your account already has Krafty Pro. You can claim this gift after your plan ends if the link is still valid.",
   hasGift:
     "Your account already has a gifted plan. Claim this one after it ends.",
 } as const
@@ -243,7 +247,10 @@ export function claimRefusal(
 ): string | null {
   if (gift.revokedAt) return giftMessages.revoked
   if (gift.claimedBy) {
-    return gift.claimedBy === claimer.userId ? null : giftMessages.claimed
+    if (gift.claimedBy !== claimer.userId) return giftMessages.claimed
+    return gift.endsAt && gift.endsAt.getTime() <= now
+      ? giftMessages.ended
+      : null
   }
   if (gift.expiresAt.getTime() <= now) return giftMessages.expired
   if (

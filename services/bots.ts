@@ -22,7 +22,7 @@ import {
   pinnedBotOrderSchema,
   pinnedBotOrderUpdates,
 } from "@/lib/pinned-bot-order"
-import type { Caller } from "@/services/caller"
+import { hasBotAccess, type Caller } from "@/services/caller"
 import { eraseDeletedChat } from "@/services/chat-erasure"
 import { initializeFantasySettings } from "@/services/fantasy-football"
 import { fantasyModeSchema } from "@/lib/fantasy-football-policy"
@@ -75,7 +75,7 @@ export async function createBot(
   firstName: (() => Promise<string | null | undefined>) | undefined,
   afterResponse: (work: () => Promise<void>) => void
 ): Promise<CreateBotResult> {
-  if (!has({ feature: "bots" })) {
+  if (!(await hasBotAccess({ userId, has }))) {
     Sentry.logger.warn("Bot creation blocked: upgrade required", {
       "user.id": userId,
     })

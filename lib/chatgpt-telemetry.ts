@@ -1,3 +1,4 @@
+import { isGiftUrl } from "@/lib/gift-privacy"
 import type { Event } from "@sentry/nextjs"
 
 function privateAuthUrl(value: string) {
@@ -17,6 +18,32 @@ function cleanUrl(value: string) {
 // OAuth codes and one-time tickets must not reach error reporting, including
 // the local-variable capture enabled elsewhere in this development project.
 export function redactChatGPTEvent<T extends Event>(event: T): T {
+  if (
+    isGiftUrl(event.request?.url ?? "") ||
+    isGiftUrl(event.transaction ?? "")
+  ) {
+    // Request bodies, cookies, component props and SQL errors can contain the
+    // signature or the giver's private note. Keep only a diagnostic marker.
+    return {
+      event_id: event.event_id,
+      level: event.level,
+      message: "Private gift request failed",
+    } as T
+  }
+  if (event.breadcrumbs)
+    event.breadcrumbs = event.breadcrumbs.filter(
+      (crumb) =>
+        ![crumb.message, ...Object.values(crumb.data ?? {})].some(
+          (value) => typeof value === "string" && isGiftUrl(value)
+        )
+    )
+  if (event.spans)
+    event.spans = event.spans.filter(
+      (span) =>
+        ![span.description, ...Object.values(span.data ?? {})].some(
+          (value) => typeof value === "string" && isGiftUrl(value)
+        )
+    )
   const authRequest = event.request?.url && privateAuthUrl(event.request.url)
   if (authRequest && event.request) {
     event.request.url = cleanUrl(event.request.url!)

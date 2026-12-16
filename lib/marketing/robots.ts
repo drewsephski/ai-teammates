@@ -9,6 +9,8 @@ import { siteUrl } from "./site"
 // Signed-in and auth routes. Keep in step with the X-Robots-Tag source pattern
 // in next.config.ts.
 const privatePaths = [
+  "/gift/",
+  "/admin/",
   "/sign-in",
   "/sign-up",
   "/workspace",

@@ -2,6 +2,7 @@ import { clerkMiddleware } from "@clerk/nextjs/server"
 import { createGeoProxy } from "@usenotra/geo/next"
 import { after, NextResponse } from "next/server"
 
+import { isGiftUrl } from "@/lib/gift-privacy"
 import { markdownRewrite } from "@/lib/marketing/markdown-routing"
 
 const geo = createGeoProxy({
@@ -13,8 +14,7 @@ const geo = createGeoProxy({
     "/admin/gifts",
     // The sign-in page can carry the private gift URL as its return address.
     (request, url) =>
-      /(?:\/|%2f)gift(?:\/|%2f)/i.test(url.search) ||
-      /(?:\/|%2f)gift(?:\/|%2f)/i.test(request.headers.get("referer") ?? ""),
+      isGiftUrl(url.href) || isGiftUrl(request.headers.get("referer") ?? ""),
   ],
 })
 

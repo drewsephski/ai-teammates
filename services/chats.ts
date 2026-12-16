@@ -17,7 +17,6 @@ import {
   sidebarPreferences,
   type GroupChatInsert,
 } from "@/db/schema"
-import type { Feature } from "@/lib/billing"
 import { chatTranscriptStorage } from "@/lib/chat-transcript-storage"
 import { delegationSourceId } from "@/lib/chat-origin"
 import { chatTurnState } from "@/lib/chat-turn"
@@ -40,7 +39,7 @@ import type { chatAgent } from "@/trigger/chat"
 import { startingBriefForBot } from "@/lib/bot-templates"
 import { startBotSetupSession } from "@/lib/bot-setup-session"
 import { teamOperationId } from "@/lib/team-policy"
-import type { Caller } from "@/services/caller"
+import { hasBotAccess, type Caller } from "@/services/caller"
 import { eraseDeletedChat } from "@/services/chat-erasure"
 
 const startSession = chat.createStartSessionAction<typeof chatAgent>("chat")
@@ -129,10 +128,10 @@ async function ownedChat(userId: string, chatId: string) {
 }
 
 // Billable actions are for plans that include the feature
-function assertFeature(caller: Caller, feature: Feature) {
-  if (!caller.has({ feature })) {
+async function assertBots(caller: Caller) {
+  if (!(await hasBotAccess(caller))) {
     Sentry.logger.warn("Paid feature blocked: upgrade required", {
-      "billing.feature": feature,
+      "billing.feature": "bots",
       "user.id": caller.userId,
     })
     throw new Error("Upgrade required")
@@ -145,7 +144,7 @@ export async function startChatSession(
   // Read only for the setup greeting, so most starts skip the user lookup
   firstName?: () => Promise<string | null | undefined>
 ) {
-  assertFeature(caller, "bots")
+  await assertBots(caller)
   const owned = await ownedChat(caller.userId, params.chatId)
   for (const bot of owned.bots) await assertBotAccess(owned.userId, bot.id)
   if (
@@ -174,7 +173,7 @@ export async function startChatSession(
 
 export async function mintChatAccessToken(caller: Caller, chatId: string) {
   // Sending needs a token, so a session started on a paid plan ends with it
-  assertFeature(caller, "bots")
+  await assertBots(caller)
   const owned = await ownedChat(caller.userId, chatId)
   for (const bot of owned.bots) await assertBotAccess(owned.userId, bot.id)
 

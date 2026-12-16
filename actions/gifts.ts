@@ -1,10 +1,12 @@
 "use server"
 
 import { auth, currentUser } from "@clerk/nextjs/server"
+import { cookies } from "next/headers"
 import { after } from "next/server"
 import { revalidatePath } from "next/cache"
 
 import type { GiftCreateInput } from "@/db/schema"
+import { giftCookie, giftRequestToken } from "@/lib/gift-links"
 import { isAdminUser } from "@/lib/admin-policy"
 import * as service from "@/services/gifts"
 
@@ -14,13 +16,15 @@ export async function claimGift(
 ): Promise<service.ClaimGiftResult> {
   const { isAuthenticated, userId } = await auth()
   if (!isAuthenticated) throw new Error("Unauthorized")
-  const user = currentUser()
-  const result = await service.claimGift(userId, token, {
+  const signed = giftRequestToken(
+    token,
+    (await cookies()).get(giftCookie)?.value
+  )
+  const result = await service.claimGift(userId, signed, {
     verifiedEmails: async () =>
-      ((await user)?.emailAddresses ?? [])
+      ((await currentUser())?.emailAddresses ?? [])
         .filter((email) => email.verification?.status === "verified")
         .map((email) => email.emailAddress),
-    firstName: async () => (await user)?.firstName,
     afterResponse: after,
   })
   // The gift's bots appear in the sidebar, and the plan changes everywhere

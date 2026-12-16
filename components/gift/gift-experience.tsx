@@ -10,7 +10,11 @@ import { claimGift } from "@/actions/gifts"
 import { AppDownloadQr } from "@/components/app-download-qr"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import landing from "@/components/landing/bot/bot-landing.module.css"
-import { iosAppStoreUrl, type MobilePlatform } from "@/lib/app-download"
+import {
+  androidDownloadPath,
+  iosAppStoreUrl,
+  type MobilePlatform,
+} from "@/lib/app-download"
 import { parseBotAvatar } from "@/lib/bot-avatar"
 import type { GiftPreview } from "@/services/gifts"
 import styles from "./gift.module.css"
@@ -315,7 +319,13 @@ function Revealed({
       <motion.ul className={styles.inside} {...enter(reduce, 3)}>
         <li>
           <strong>Krafty Pro for {months}</strong>
-          <span>Monthly AI and cloud computer allowances.</span>
+          <span>
+            Monthly AI usage
+            {gift.computerHours > 0
+              ? ` and ${gift.computerHours} ${gift.computerHours === 1 ? "hour" : "hours"} of cloud computer time`
+              : " without cloud computer time"}
+            .
+          </span>
         </li>
         {gift.bots.length > 0 && (
           <li>
@@ -353,16 +363,19 @@ function Revealed({
             {account.email && (
               <p className={styles.fine}>Claiming as {account.email}.</p>
             )}
-            {gift.emailHint && (
-              <SignOutButton redirectUrl={back}>
-                <button type="button" className={styles.switchAccount}>
-                  Use a different account
-                </button>
-              </SignOutButton>
-            )}
+            <SignOutButton redirectUrl={back}>
+              <button type="button" className={styles.switchAccount}>
+                Use a different account
+              </button>
+            </SignOutButton>
           </>
         ) : (
           <>
+            <p className={styles.fine}>
+              Use the same sign-in method here and in the app. If you use Apple,
+              choose the same Apple Account both times.
+              {gift.emailHint && " Hide My Email may use a different address."}
+            </p>
             <Link
               href={giftAuthHref("sign-up", token)}
               prefetch={false}
@@ -404,10 +417,13 @@ function Claimed({
 }) {
   const { ended } = gift
   const web = claimed.chatId ? `/chats/${claimed.chatId}` : "/workspace"
+  const android = device === "android"
   const appFirst = device === "ios"
   const app = (
     <li key="app" className={styles.option}>
-      <span className={styles.optionLabel}>On your iPhone</span>
+      <span className={styles.optionLabel}>
+        {android ? "On Android" : "On your iPhone"}
+      </span>
       {device === null ? (
         <div className={styles.qr}>
           <AppDownloadQr
@@ -418,18 +434,18 @@ function Claimed({
         </div>
       ) : null}
       <a
-        href={iosAppStoreUrl}
+        href={android ? androidDownloadPath : iosAppStoreUrl}
         rel="noreferrer"
         className={`${appFirst ? landing.button : landing.secondaryButton} ${styles.wide}`}
       >
-        Download on the App Store
+        {android ? "Download Android APK" : "Download on the App Store"}
       </a>
       <p className={styles.fine}>
-        Sign in
+        Use the same sign-in method as here
         {account?.email
           ? ` with ${account.email}`
           : " with the same Krafty account"}
-        .
+        .{!android && " If you used Apple, choose Continue with Apple again."}
       </p>
     </li>
   )
@@ -466,12 +482,14 @@ function Claimed({
       <motion.p className={styles.lede} {...enter(reduce, 2)}>
         {ended
           ? "Your gifted Pro access ended on "
-          : "Your gifted Pro access lasts through "}
+          : "Your gifted Pro access ends on "}
         <time dateTime={claimed.endsAt.toISOString()}>
           {endDate.format(claimed.endsAt)}
         </time>
         .{!ended && " Your gift ends automatically."}
-        {gift.bots.length > 0 &&
+        {!ended &&
+          gift.state === "available" &&
+          gift.bots.length > 0 &&
           (gift.bots.length === 1
             ? ` ${gift.bots[0].name} is waiting for you.`
             : " Your bots are waiting for you.")}
@@ -480,8 +498,22 @@ function Claimed({
         {appFirst ? [app, webOption] : [webOption, app]}
       </motion.ul>
       <motion.p className={styles.fine} {...enter(reduce, 4)}>
-        The iPhone app is on the US App Store. You can also use Krafty in your
-        browser.
+        {android ? (
+          "The APK installs outside Google Play. You can also use Krafty in your browser."
+        ) : (
+          <>
+            The iPhone app is on the US App Store. You can also use Krafty in
+            your browser.
+            {device === null && (
+              <>
+                {" "}
+                <a className="underline" href="/download" rel="noreferrer">
+                  Android installation options
+                </a>
+              </>
+            )}
+          </>
+        )}
       </motion.p>
     </motion.section>
   )

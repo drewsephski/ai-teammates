@@ -463,10 +463,18 @@ export const chatAgent = chat
           throw new Error(
             `The free plan allows ${FREE_COMPUTER_CALLS_PER_TURN} computer steps per reply. Stop using the computer now and report what you've done so far.`
           )
-        // A free allowance is minutes, so it's checked on every call
-        if (plan.tier === "free" || Date.now() - checkedAt > 60_000) {
+        // Free and gifted allowances can be short. Gifts can also be revoked.
+        if (
+          plan.tier === "free" ||
+          plan.gift ||
+          Date.now() - checkedAt > 60_000
+        ) {
           const usage = await getUsage(userId)
-          if (!usage || usage.remaining.sandbox <= 0) {
+          if (
+            !usage ||
+            usage.remaining.sandbox <= 0 ||
+            (plan.gift && usage.tier === "free")
+          ) {
             Sentry.logger.warn("Sandbox tool blocked: usage limit reached", {
               "chat.id": chatId,
               "user.id": userId,

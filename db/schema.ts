@@ -1201,7 +1201,7 @@ export const featureVoteSchema = createInsertSchema(featureVotes)
 export type FeatureVoteInput = z.infer<typeof featureVoteSchema>
 
 // A gift of Pro: an admin makes it for a named person, and whoever holds its
-// link (an NFC card or QR code) claims it once. The link is `/gift/<id>.<sig>`,
+// link (an NFC card or QR code) claims it once. The link is `/gift/<id>#<sig>`,
 // signed with GIFT_LINK_SECRET (lib/gift-links.ts), so no token is stored.
 // While a claimed gift runs, getAccountPlan (lib/usage.ts) gives its claimer
 // Pro with the gift's allowances; nothing is charged and nothing renews.

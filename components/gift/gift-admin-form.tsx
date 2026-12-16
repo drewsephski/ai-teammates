@@ -124,7 +124,8 @@ export function GiftAdminForm({
                   className="text-sm text-muted-foreground"
                 >
                   Restricts claiming to an account with this verified email.
-                  Leave blank to let anyone with the link claim it.
+                  Leave blank to let anyone with the link claim it. Apple’s Hide
+                  My Email may use a private relay address.
                 </p>
               </GiftField>
             </div>

@@ -1,8 +1,10 @@
 import * as Sentry from "@sentry/node"
-import { and, desc, eq, gt, isNull, ne, sql } from "drizzle-orm"
+import { and, count, desc, eq, gt, isNull, sql } from "drizzle-orm"
 
 import { db } from "@/db"
 import {
+  bots,
+  botInsertSchema,
   giftCreateSchema,
   gifts,
   type Gift,
@@ -31,7 +33,8 @@ import {
   type GiftStatus,
 } from "@/lib/gift-policy"
 import { teamOperationId } from "@/lib/team-policy"
-import { provisionTeammate } from "@/lib/teammates"
+import { planLimits } from "@/lib/billing-policy"
+import { insertTeammate } from "@/lib/teammates"
 import { forgetAccountPlan, getAccountPlan } from "@/lib/usage"
 
 // Gifts of Pro (db/schema.ts `gifts`, rules in lib/gift-policy.ts). Admins
@@ -161,6 +164,7 @@ export type GiftPreview =
       senderName: string
       message: string
       months: number
+      computerHours: number
       bots: { name: string; job: string; avatar: string }[]
       // Masked, so the holder knows which account to use
       emailHint: string | null
@@ -187,6 +191,7 @@ export async function previewGift(
     senderName: gift.senderName,
     message: gift.message,
     months: gift.months,
+    computerHours: gift.sandboxAllowance / 3600,
     bots: gift.starterBots.map(({ name, job, avatar }) => ({
       name,
       job,
@@ -207,146 +212,112 @@ type ClaimDeps = Secret & {
   verifiedEmails: () => Promise<string[]>
   // Runs the bots' first greetings after the response (Next's after())
   afterResponse: (work: () => Promise<void>) => void
-  firstName?: () => Promise<string | null | undefined>
+  greet?: typeof startBotSetupSession
   now?: number
   getPlan?: typeof getAccountPlan
 }
 
-// Claims the gift for this account, once, then makes its starter bots. Safe
-// to retry: claiming a gift the account already holds finishes the bots.
+// Only the database writes belong inside the transaction. Clerk reads happen
+// before the lock and greetings run after commit, with a stable message ID.
 export async function claimGift(
   userId: string,
   token: string,
   deps: ClaimDeps
 ): Promise<ClaimGiftResult> {
-  const now = deps.now ?? Date.now()
   const gift = await giftForToken(token, giftLinkSecret(deps.secret))
   if (!gift) return { ok: false, error: giftMessages.invalid }
 
-  const getPlan = deps.getPlan ?? getAccountPlan
-  const refusal = claimRefusal(
-    gift,
-    {
-      userId,
-      verifiedEmails:
-        gift.recipientEmail && gift.claimedBy !== userId
-          ? await deps.verifiedEmails()
-          : [],
-      // Fresh from Clerk, in case they subscribed a moment ago
-      plan:
-        gift.claimedBy === userId
-          ? { tier: "free" }
-          : await getPlan(userId, { fresh: true }),
-    },
-    now
-  )
+  const verifiedEmails =
+    gift.recipientEmail && !gift.claimedBy ? await deps.verifiedEmails() : []
+  const claimer = { userId, verifiedEmails, plan: { tier: "free" as const } }
+  const refusal = claimRefusal(gift, claimer, deps.now)
   if (refusal) return { ok: false, error: refusal }
+  const plan = gift.claimedBy
+    ? claimer.plan
+    : await (deps.getPlan ?? getAccountPlan)(userId, { fresh: true })
 
-  const at = new Date(now)
   const outcome = await db.transaction(async (tx) => {
-    // One claim at a time per account, so two cards can't both start
+    // Same key as provisionTeammate's session lock. Serialize cards and
+    // ordinary bot creation per account, then lock the card across accounts.
     await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext(${`gift:${userId}`}))`
+      sql`select pg_advisory_xact_lock(hashtextextended(${`team:${userId}`}, 0))`
     )
-    if (gift.claimedBy !== userId) {
-      const [running] = await tx
-        .select({ id: gifts.id })
-        .from(gifts)
-        .where(
-          and(
-            eq(gifts.claimedBy, userId),
-            ne(gifts.id, gift.id),
-            isNull(gifts.revokedAt),
-            gt(gifts.endsAt, at)
-          )
-        )
-        .limit(1)
-      if (running) return { error: giftMessages.hasGift }
-      // Only an unclaimed, live gift changes hands: a second claim, even at
-      // the same moment, matches no row
-      const [claimed] = await tx
-        .update(gifts)
-        .set({
-          claimedBy: userId,
-          claimedAt: at,
-          endsAt: giftEndsAt(at, gift.months),
-        })
-        .where(
-          and(
-            eq(gifts.id, gift.id),
-            isNull(gifts.claimedBy),
-            isNull(gifts.revokedAt),
-            gt(gifts.expiresAt, at)
-          )
-        )
-        .returning()
-      if (claimed) return { gift: claimed }
-    }
-    const [current] = await tx.select().from(gifts).where(eq(gifts.id, gift.id))
-    if (current?.claimedBy === userId && !current.revokedAt)
-      return { gift: current }
-    return {
-      error:
-        (current &&
-          claimRefusal(
-            current,
-            { userId, verifiedEmails: [], plan: { tier: "free" } },
-            now
-          )) ||
-        giftMessages.claimed,
-    }
-  })
-  if (!outcome.gift) return { ok: false, error: outcome.error }
-  const claimed = outcome.gift
-  forgetAccountPlan(userId)
-  if (gift.claimedBy !== userId)
-    Sentry.logger.info("Gift claimed", {
-      "user.id": userId,
-      "gift.id": claimed.id,
-    })
+    const [current] = await tx
+      .select()
+      .from(gifts)
+      .where(eq(gifts.id, gift.id))
+      .for("update")
+    if (!current) return { error: giftMessages.invalid }
+    const now = deps.now ?? Date.now()
+    const denied = claimRefusal(current, { ...claimer, plan }, now)
+    if (denied) return { error: denied }
+    // A successful transaction already created every starter. Never recreate
+    // bots the owner subsequently removed or dispatch another opening turn.
+    if (current.claimedBy) return { endsAt: current.endsAt!, starters: [] }
 
-  let chatId: string | null = null
-  try {
-    for (const [index, starter] of claimed.starterBots.entries()) {
-      const operationId = teamOperationId(
-        userId,
-        "gift-bot",
-        `${claimed.id}:${index}`
+    const at = new Date(now)
+    const [running] = await tx
+      .select({ id: gifts.id })
+      .from(gifts)
+      .where(
+        and(
+          eq(gifts.claimedBy, userId),
+          isNull(gifts.revokedAt),
+          gt(gifts.endsAt, at)
+        )
       )
-      const made = await provisionTeammate(
+      .limit(1)
+    if (running) return { error: giftMessages.hasGift }
+
+    if (current.starterBots.length) {
+      const [size] = await tx
+        .select({ value: count() })
+        .from(bots)
+        .where(eq(bots.userId, userId))
+      if (size.value + current.starterBots.length > planLimits.paid.bots)
+        return { error: giftMessages.capacity }
+    }
+    const endsAt = giftEndsAt(at, current.months)
+    await tx
+      .update(gifts)
+      .set({ claimedBy: userId, claimedAt: at, endsAt })
+      .where(eq(gifts.id, current.id))
+
+    const starters = []
+    for (const [index, starter] of current.starterBots.entries()) {
+      const id = teamOperationId(userId, "gift-bot", `${current.id}:${index}`)
+      const chatId = `chat_${id}`
+      const bot = await insertTeammate(
+        tx,
         userId,
-        {
-          name: starter.name,
-          job: starter.job,
-          instructions: starter.instructions,
-          avatar: starter.avatar,
-        },
-        { botId: `bot_${operationId}`, chatId: `chat_${operationId}` },
-        { setup: false, computer: false }
+        botInsertSchema.parse(starter),
+        { botId: `bot_${id}`, chatId },
+        true
       )
-      chatId ??= made.chatId
-      // Sent once per bot (startBotSetupSession), so a retry adds nothing
-      deps.afterResponse(async () => {
-        try {
-          await startBotSetupSession(
-            made.chatId,
-            made.bot,
-            await deps.firstName?.(),
-            starter.brief
-          )
-        } catch (error) {
-          // Opening the chat retries the greeting
-          Sentry.captureException(error, { extra: { botId: made.bot.id } })
-        }
-      })
+      starters.push({ bot, chatId, brief: starter.brief })
     }
-  } catch (error) {
-    Sentry.captureException(error, { extra: { giftId: claimed.id } })
-    return {
-      ok: false,
-      error:
-        "Your gift is claimed, but we couldn't set up its bots. Try again.",
-    }
+    return { endsAt, starters }
+  })
+  if (!outcome.starters) return { ok: false, error: outcome.error }
+  forgetAccountPlan(userId)
+  for (const { bot, chatId, brief } of outcome.starters) {
+    deps.afterResponse(async () => {
+      try {
+        await (deps.greet ?? startBotSetupSession)(
+          chatId,
+          bot,
+          undefined,
+          brief
+        )
+      } catch (error) {
+        // Opening the chat retries the greeting.
+        Sentry.captureException(error, { extra: { botId: bot.id } })
+      }
+    })
   }
-  return { ok: true, endsAt: claimed.endsAt!, chatId }
+  return {
+    ok: true,
+    endsAt: outcome.endsAt,
+    chatId: outcome.starters[0]?.chatId ?? null,
+  }
 }

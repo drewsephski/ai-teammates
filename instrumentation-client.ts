@@ -1,10 +1,15 @@
 import * as Sentry from "@sentry/nextjs"
+import { filterGiftLog, redactGiftSpan, isGiftUrl } from "@/lib/gift-privacy"
 import { redactChatGPTEvent } from "@/lib/chatgpt-telemetry"
 
 Sentry.init({
   beforeSend: redactChatGPTEvent,
+  beforeSendLog: filterGiftLog,
+  beforeSendSpan: redactGiftSpan,
   beforeSendTransaction: redactChatGPTEvent,
-  dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
+  dsn: isGiftUrl(window.location.href)
+    ? undefined
+    : process.env.NEXT_PUBLIC_SENTRY_DSN,
 
   dataCollection: {
     // To disable sending user data and HTTP bodies, uncomment the lines below. For more info visit:
@@ -21,7 +26,7 @@ Sentry.init({
   replaysOnErrorSampleRate: 1.0,
 
   integrations: [
-    Sentry.replayIntegration(),
+    ...(isGiftUrl(window.location.href) ? [] : [Sentry.replayIntegration()]),
     // Logs need no switch in SDK 11: Sentry.logger always sends. This adds
     // whatever is written to console.warn and console.error, outside
     // development, where that is mostly Fast Refresh and dev-key notices.

@@ -1,6 +1,17 @@
 import { createClerkClient } from "@clerk/backend"
 import * as Sentry from "@sentry/node"
-import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm"
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  sql,
+} from "drizzle-orm"
 
 import { db } from "@/db"
 import {
@@ -81,20 +92,36 @@ export async function getAccountPlan(
   options: { fresh?: boolean } = {}
 ): Promise<AccountPlan> {
   const now = Date.now()
-  const hit = recent.get(userId)
-  if (!options.fresh && hit && now - hit.at < MEMO_MS) return hit.plan
-  const plan = (async () => {
-    const gift = await activeGift(userId, now)
-    try {
-      return withGift(await clerkPlan(userId, now, options), gift, now)
-    } catch (error) {
-      // Clerk is unreachable and nothing is cached: a gift still counts
-      if (gift) return withGift(accountPlan([], now), gift, now)
+  // Only memoize Clerk. Other Railway replicas and Trigger.dev cannot
+  // invalidate a process-local gift when a card is claimed or revoked.
+  const base = await sharedClerkPlan(userId, now, options).catch(
+    async (error) => {
+      const at = Date.now()
+      const gift = await activeGift(userId, at)
+      if (gift) return withGift(accountPlan([], at), gift, at)
       throw error
     }
-  })()
+  )
+  if (base.tier === "paid") return base
+  const at = Date.now()
+  return withGift(base, await activeGift(userId, at), at)
+}
+
+async function sharedClerkPlan(
+  userId: string,
+  now: number,
+  options: { fresh?: boolean }
+) {
+  const hit = recent.get(userId)
+  if (!options.fresh && hit && now >= hit.at && now - hit.at < MEMO_MS) {
+    const cached = await hit.plan
+    if (!cached.period.end || cached.period.end.getTime() > now) return cached
+  }
+  const plan = clerkPlan(userId, now, options)
   recent.set(userId, { at: now, plan })
-  plan.catch(() => recent.delete(userId))
+  plan.catch(() => {
+    if (recent.get(userId)?.plan === plan) recent.delete(userId)
+  })
   if (recent.size > 5_000) recent.delete(recent.keys().next().value!)
   return plan
 }
@@ -111,15 +138,15 @@ async function clerkPlan(
         .from(accountPlans)
         .where(eq(accountPlans.userId, userId))
   return resolvePlan({
-      cached,
-      now,
-      fetch: () => readClerkPlan(userId),
-      save: async (row) => {
-        await db
-          .insert(accountPlans)
-          .values({ userId, ...row })
-          .onConflictDoUpdate({ target: accountPlans.userId, set: row })
-      },
+    cached,
+    now,
+    fetch: () => readClerkPlan(userId),
+    save: async (row) => {
+      await db
+        .insert(accountPlans)
+        .values({ userId, ...row })
+        .onConflictDoUpdate({ target: accountPlans.userId, set: row })
+    },
     onStale: (error) =>
       Sentry.logger.warn("Clerk billing unavailable; using cached plan", {
         "user.id": userId,

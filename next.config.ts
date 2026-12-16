@@ -38,6 +38,14 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/:path(gift|admin)/:rest*",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
+      {
         // Discovery for agents that read headers before the page
         // (lib/marketing/agent-discovery.ts).
         source: "/",

@@ -1,7 +1,9 @@
 import type { Metadata } from "next"
-import { headers } from "next/headers"
+import { cookies, headers } from "next/headers"
 import { auth, currentUser } from "@clerk/nextjs/server"
 
+import { giftCookie, giftRequestToken } from "@/lib/gift-links"
+import { GiftOpen } from "@/components/gift/gift-open"
 import { GiftExperience } from "@/components/gift/gift-experience"
 import giftStyles from "@/components/gift/gift.module.css"
 import styles from "@/components/landing/bot/bot-landing.module.css"
@@ -27,7 +29,18 @@ export default async function GiftPage({
   const [{ token }, { opened }, { userId }, requestHeaders] = await Promise.all(
     [params, searchParams, auth(), headers()]
   )
-  const preview = await previewGift(token, userId)
+  const signed = giftRequestToken(
+    token,
+    (await cookies()).get(giftCookie)?.value
+  )
+  if (!signed && /^gift_[\w-]{16}$/.test(token)) {
+    return (
+      <div className={`${styles.landing} ${giftStyles.page}`}>
+        <GiftOpen id={token} />
+      </div>
+    )
+  }
+  const preview = await previewGift(signed, userId)
   const user =
     userId && preview.state !== "invalid" ? await currentUser() : null
 

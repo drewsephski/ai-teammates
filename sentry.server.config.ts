@@ -1,9 +1,12 @@
 import * as Sentry from "@sentry/nextjs"
+import { filterGiftLog, redactGiftSpan } from "@/lib/gift-privacy"
 import { redactChatGPTEvent } from "@/lib/chatgpt-telemetry"
 
 Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
   beforeSend: redactChatGPTEvent,
+  beforeSendLog: filterGiftLog,
+  beforeSendSpan: redactGiftSpan,
   beforeSendTransaction: redactChatGPTEvent,
 
   dataCollection: {

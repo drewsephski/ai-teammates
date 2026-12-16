@@ -85,15 +85,30 @@ export default async function Page({
           <p className="text-sm text-muted-foreground sm:text-base">
             {usage.tier === "free" &&
               `Your free plan includes ${freePlanIncludes}. `}
-            {period.end && (
+            {usage.gift && (
               <>
-                Resets in {formatDistanceToNowStrict(period.end)}, on{" "}
-                <time dateTime={period.end.toISOString()}>
-                  {periodEndLabel(usage)}
-                </time>
-                .
+                Gifted Pro ends on{" "}
+                <time dateTime={usage.gift.endsAt.toISOString()}>
+                  {usage.gift.endsAt.toLocaleDateString("en-US", {
+                    month: "long",
+                    day: "numeric",
+                    year: "numeric",
+                    timeZone: "UTC",
+                  })}
+                </time>{" "}
+                UTC. No automatic renewal.{" "}
               </>
             )}
+            {period.end &&
+              period.end.getTime() !== usage.gift?.endsAt.getTime() && (
+                <>
+                  Resets in {formatDistanceToNowStrict(period.end)}, on{" "}
+                  <time dateTime={period.end.toISOString()}>
+                    {periodEndLabel(usage)}
+                  </time>
+                  .
+                </>
+              )}
           </p>
         </div>
         <div className="flex flex-col gap-5">

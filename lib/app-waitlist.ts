@@ -7,7 +7,7 @@ export const appWaitlistSchema = z.object({
   platforms: z
     .array(z.enum(["mac"]))
     .min(1)
-    .max(1)
+    .max(2) // Accept duplicate Mac selections from the original two-device form.
     .transform((values) => [...new Set(values)]),
   website: z.string().max(0).optional(),
 })

@@ -84,11 +84,16 @@ export function GiftAdmin({
                       {label}
                     </Badge>
                   </div>
-                  <div className="space-y-1 text-sm text-muted-foreground">
+                  <div className="space-y-1 text-sm wrap-anywhere text-muted-foreground">
                     <p>
                       {gift.months} {gift.months === 1 ? "month" : "months"} of
                       Pro · From {gift.senderName}
                     </p>
+                    <p>
+                      ${gift.aiAllowance / 1_000_000} AI ·{" "}
+                      {gift.sandboxAllowance / 3600} computer hours per month
+                    </p>
+                    {gift.bots.length > 0 && <p>{gift.bots.join(" · ")}</p>}
                     {ready && (
                       <p>
                         Claim by{" "}
@@ -177,7 +182,7 @@ function GiftSharing({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[90svh] overflow-y-auto wrap-anywhere">
         <DialogHeader>
           <DialogTitle>Gift for {gift.recipientName}</DialogTitle>
           <DialogDescription>
@@ -195,7 +200,7 @@ function GiftSharing({
           className="mx-auto block rounded-lg"
         />
         <div className="grid gap-2">
-          <Label htmlFor="gift-link">Claim link</Label>
+          <Label htmlFor="gift-link">NFC and QR link</Label>
           <Input id="gift-link" ref={link} value={gift.link} readOnly />
         </div>
         <div className="grid gap-2 sm:grid-cols-2">

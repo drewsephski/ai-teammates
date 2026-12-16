@@ -74,23 +74,35 @@ export async function provisionTeammate(
     const computer = !options.setup && options.computer !== false
     await assertTeamAccess(userId, computer)
     // The account computer is created on the first real desktop or tool request.
-    const bot = await db.transaction(async (tx) => {
-      const [bot] = await tx
-        .insert(bots)
-        .values({
-          ...data,
-          id: ids.botId,
-          userId,
-          instructions: data.instructions || null,
-          setupComplete: !options.setup,
-        })
-        .returning()
-      await tx.insert(chats).values({ id: ids.chatId, userId, kind: "direct" })
-      await tx.insert(chatMembers).values({ chatId: ids.chatId, botId: bot.id })
-      return bot
-    })
+    const bot = await db.transaction((tx) =>
+      insertTeammate(tx, userId, data, ids, !options.setup)
+    )
     return { bot, chatId: ids.chatId }
   })
+}
+
+// The caller holds the team lock and has checked capacity. A gift uses the
+// same writes inside its claim transaction so a partial team can't commit.
+export async function insertTeammate(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: string,
+  data: BotInsert,
+  ids: { botId: string; chatId: string },
+  setupComplete: boolean
+) {
+  const [bot] = await tx
+    .insert(bots)
+    .values({
+      ...data,
+      id: ids.botId,
+      userId,
+      instructions: data.instructions || null,
+      setupComplete,
+    })
+    .returning()
+  await tx.insert(chats).values({ id: ids.chatId, userId, kind: "direct" })
+  await tx.insert(chatMembers).values({ chatId: ids.chatId, botId: bot.id })
+  return bot
 }
 
 export async function provisionGroup(
