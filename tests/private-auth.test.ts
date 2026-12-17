@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { startTestDatabase } from "./helpers/test-db"
 import { parseScreenRead, buildScreenSnapshot } from "../lib/screen-reader"
 import {
+  PRIVATE_ENTRY_DISABLED,
   privateRequest,
   verifiedHost,
   publicPage,
@@ -66,8 +67,25 @@ test("disconnect, cancellation, lease expiry, pause, stale viewer and cleanup fa
           if (failed) throw Error("cleanup failed")
         },
       })
-    const request = (data: unknown, chatId = "one") =>
-      websiteAuth(owner, chatId, data, run, "fixture")
+    const request = (data: unknown, chatId = "one", enableEntry = true) =>
+      websiteAuth(owner, chatId, data, run, "fixture", enableEntry)
+    const denied = { action: "start", questionId: "q" }
+    let providerCalls = 0
+    await assert.rejects(
+      websiteAuth(
+        owner,
+        "one",
+        denied,
+        async () => {
+          providerCalls++
+          return {}
+        },
+        "fixture"
+      ),
+      { message: PRIVATE_ENTRY_DISABLED }
+    )
+    assert.equal(providerCalls, 0)
+    assert.equal((await privateComputer(owner)).auth, null)
     const start = await request({ action: "start", questionId: "q" })
     const viewer = start.viewer!
     assert.equal(start.hostname, "identity.example.test")
@@ -121,6 +139,11 @@ test("disconnect, cancellation, lease expiry, pause, stale viewer and cleanup fa
         tool.execute!({}, call)
       ),
       tools.openOnScreen.execute!({ url: "https://site.test" }, call),
+      tools.mouseClick.execute!(
+        { x: 1, y: 1, button: "left", double: false },
+        call
+      ),
+      tools.keyboardType.execute!({ text: "synthetic input" }, call),
       tools.bash.execute!({ command: "pwd", timeout: 1 }, call),
       tools.listFiles.execute!({ path: "." }, call),
     ])
@@ -128,7 +151,7 @@ test("disconnect, cancellation, lease expiry, pause, stale viewer and cleanup fa
     await assert.rejects(
       request({ action: "finish", viewer, outcome: "continue" })
     )
-    const rotated = await request({ action: "reconnect", viewer })
+    const rotated = await request({ action: "reconnect", viewer }, "one", false)
     assert.notEqual(rotated.viewer, viewer)
     await assert.rejects(
       request({ action: "finish", viewer, outcome: "cancel" })
@@ -144,7 +167,11 @@ test("disconnect, cancellation, lease expiry, pause, stale viewer and cleanup fa
     await assert.rejects(request(finish), /cleanup failed/)
     await assert.rejects(assertOrdinaryComputer(id))
     failed = false
-    assert.deepEqual(await request(finish), { finished: true })
+    assert.deepEqual(await request(finish, "one", false), { finished: true })
+    await assert.rejects(request(finish, "one", false))
+    await assert.rejects(request(denied, "one", false), {
+      message: PRIVATE_ENTRY_DISABLED,
+    })
     await assertOrdinaryComputer(id)
     assert.equal((await attempt("ai:other:3")).ok, true)
     const again = await request({ action: "start", questionId: "new" })

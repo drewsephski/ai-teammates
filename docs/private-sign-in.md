@@ -21,6 +21,8 @@ To remove a saved session, sign out of the website and use **Manage site data** 
 
 ## Release gates
 
+The service blocks new private sessions and the worker suppresses new sign-in prompts. Confirmation and recovery remain available for existing holds. Enable entry only after the integrated checks below pass.
+
 1. Review the additive `computers.private_auth` JSONB field. The test database builds it directly from the schema. No production push or migration has been run. Only after approval use the repository's `pnpm db:push` procedure before publishing code that reads it.
 2. Roll out the web service, gateway and Trigger.dev worker with compatible checks. Use `npx trigger.dev@4.7.4 deploy --profile ai-teammates` only with release approval. Drain older worker runs and gateways before making any desktop eligible. Never roll back to a worker or gateway unaware of active holds.
 3. Review the Firefox policy change first. The template disables new password and form saving, browser history and tab recovery. It leaves persistent cookies and local website storage alone. A template rebuild affects new computers only. On an existing hardened template, approved maintenance may install the same xsel, wmctrl and websockify dependencies and run `scripts/prepare-private-browser.sh` as root inside the idle VM with Firefox fully stopped. Preserve its profile. Never reset a computer to enable this feature. Unprepared computers refuse private mode.

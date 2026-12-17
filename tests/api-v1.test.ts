@@ -1,5 +1,6 @@
 import {
   PRIVATE_BUSY,
+  PRIVATE_ENTRY_DISABLED,
   PRIVATE_FAILED,
   PRIVATE_STALE,
   PRIVATE_UNAVAILABLE,
@@ -624,5 +625,9 @@ test("computer capacity and allowance messages map to retryable, calm responses"
 test("private sign-in conflicts and cleanup failures are actionable", () => {
   for (const message of [PRIVATE_BUSY, PRIVATE_STALE, PRIVATE_UNAVAILABLE])
     assert.equal(apiErrorResponse(new Error(message)).status, 409)
-  assert.equal(apiErrorResponse(new Error(PRIVATE_FAILED)).status, 503)
+  for (const message of [PRIVATE_FAILED, PRIVATE_ENTRY_DISABLED]) {
+    const failure = apiErrorResponse(new Error(message))
+    assert.equal(failure.status, 503)
+    assert.equal(failure.body.error.code, "upstream")
+  }
 })

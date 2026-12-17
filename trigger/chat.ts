@@ -114,6 +114,7 @@ import {
 } from "@/lib/computer-approval-tools"
 import { checkComputerGesture } from "@/lib/computer-guard"
 import type { Sandbox } from "@e2b/desktop"
+import { assertPrivateSignInEntryEnabled } from "@/lib/private-auth-policy"
 import { privateOperations, withComputer } from "@/lib/e2b"
 import {
   computerTimeUsedUpMessage,
@@ -798,6 +799,7 @@ export const chatAgent = chat
         (profile) => configureBotProfile(userId, current.id, profile),
         {
           prepareComputerLogin: async () => {
+            assertPrivateSignInEntryEnabled()
             assertComputerLoginReady({
               remainingSeconds: (await getUsage(userId)).remaining.sandbox,
               screenViewed,

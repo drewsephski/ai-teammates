@@ -1,6 +1,7 @@
 import { COMPUTER_CONTROL_INTERRUPTED } from "@/lib/computer-control-policy"
 import {
   PRIVATE_BUSY,
+  PRIVATE_ENTRY_DISABLED,
   PRIVATE_FAILED,
   PRIVATE_STALE,
   PRIVATE_UNAVAILABLE,
@@ -110,7 +111,8 @@ export function apiErrorResponse(error: unknown): {
   // `upstream` is an existing code that apps already show as a retryable failure.
   if ([PRIVATE_BUSY, PRIVATE_STALE, PRIVATE_UNAVAILABLE].includes(message))
     return fail(409, "conflict", message)
-  if (message === PRIVATE_FAILED) return fail(503, "upstream", message)
+  if (message === PRIVATE_FAILED || message === PRIVATE_ENTRY_DISABLED)
+    return fail(503, "upstream", message)
   if (message === COMPUTERS_BUSY_ERROR) return fail(503, "upstream", message)
   if (/ not found$/i.test(message)) return fail(404, "not_found", message)
   if (

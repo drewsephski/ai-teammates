@@ -7,6 +7,7 @@ import {
   changePrivateAuth,
 } from "@/lib/private-auth-store"
 import {
+  assertPrivateSignInEntryEnabled,
   privateRequest,
   PRIVATE_BUSY,
   PRIVATE_STALE,
@@ -37,13 +38,16 @@ export async function websiteAuth(
   chatId: string,
   input: unknown,
   run: Run = runPrivate,
-  ticketKey = process.env.CLERK_SECRET_KEY ?? ""
+  ticketKey = process.env.CLERK_SECRET_KEY ?? "",
+  entryEnabled?: boolean
 ): Promise<PrivateResult> {
   const request = privateRequest.parse(input)
   if (!(await findChat(userId, chatId))) throw new Error("Chat not found")
   const row = await privateComputer(userId)
   if (request.action === "status")
     return row?.auth ? { viewer: row.auth.viewer } : {}
+  if (request.action === "start" && !row?.auth)
+    assertPrivateSignInEntryEnabled(entryEnabled)
   if (request.action !== "start" && row?.auth?.viewer !== request.viewer)
     throw new Error(PRIVATE_STALE)
   const id = row?.id
@@ -55,6 +59,10 @@ export async function websiteAuth(
       const current = await privateComputer(userId)
       if (current?.id !== id) throw new Error(PRIVATE_STALE)
       const old = current.auth
+      // Recheck under the provider lock. Recovery cannot create a new hold
+      // if someone cleaned up the previous one while starting this request.
+      if (request.action === "start" && !old)
+        assertPrivateSignInEntryEnabled(entryEnabled)
       if (request.action === "start" || request.action === "reconnect") {
         if (
           request.action === "start" &&

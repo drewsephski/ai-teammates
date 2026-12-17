@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+export const PRIVATE_ENTRY_DISABLED =
+  "Private sign-in is temporarily unavailable."
 export const PRIVATE_BUSY =
   "Private sign-in is active. Finish or cancel it in Computer."
 export const PRIVATE_FAILED =
@@ -7,6 +9,16 @@ export const PRIVATE_FAILED =
 export const PRIVATE_UNAVAILABLE =
   "This computer needs the private sign-in browser update."
 export const PRIVATE_STALE = "This sign-in changed. Reopen it from Computer."
+
+// The browser, gateway, worker and physical-device privacy checks must pass
+// before opening new sessions. The hold remains recoverable while entry is off.
+export const PRIVATE_SIGN_IN_ENTRY_ENABLED = false
+
+export function assertPrivateSignInEntryEnabled(
+  enabled: boolean = PRIVATE_SIGN_IN_ENTRY_ENABLED
+) {
+  if (!enabled) throw new Error(PRIVATE_ENTRY_DISABLED)
+}
 
 // IDs only. No URL, credentials, user-entered text or secrets in this row.
 // viewer rotates on every reconnect. A ticket can only claim it once.
