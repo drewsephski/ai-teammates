@@ -89,6 +89,7 @@ import {
   routineRunHistory,
 } from "@/lib/routine-history"
 import { continueTurn } from "@/trigger/continuation"
+import { compactChatHistory } from "@/lib/chat-context-compaction"
 import {
   approvalOrigin,
   completeComputerApproval,
@@ -1290,12 +1291,13 @@ export const chatAgent = chat
       const routineRun = parseRoutineRunIdentity(turnModelUsage.originMessageId)
         ? routineRunHistory(messages)
         : undefined
-      const history = await hydrateChatAttachments(
+      const hydrated = await hydrateChatAttachments(
         row.userId,
         chatId,
         routineRun?.messages ?? messages,
         { requiredIds: currentChatAttachmentIds() }
       )
+      const history = routineRun ? hydrated : compactChatHistory(hydrated)
       const routineContext = previousReportInstructions(
         routineRun?.previousReport
       )
