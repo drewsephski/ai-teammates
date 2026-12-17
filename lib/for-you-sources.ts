@@ -1,3 +1,4 @@
+import { observeModelStep } from "@/lib/model-telemetry"
 import { EXPLORE_OUTPUT_TOKENS, type ScanBudget } from "@/lib/for-you-budget"
 import { isStepCount, streamText, tool, type LanguageModel } from "ai"
 import { z } from "zod"
@@ -321,8 +322,11 @@ export async function exploreOtherSources({
       },
       maxRetries: 2,
       abortSignal: signal,
-      onStepEnd: async ({ usage, stepNumber, model }) =>
-        budget.charge(usage, 20 + stepNumber, model.modelId),
+      onStepEnd: async (step) => {
+        observeModelStep("for-you-explore", step)
+        const { usage, stepNumber, model } = step
+        return budget.charge(usage, 20 + stepNumber, model.modelId)
+      },
     })
     await run.text
   } catch {

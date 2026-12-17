@@ -1,3 +1,4 @@
+import { observeModelStep } from "@/lib/model-telemetry"
 import {
   hydrateChatAttachments,
   currentChatAttachmentIds,
@@ -22,7 +23,13 @@ import {
 import { isModelUnavailable, MODEL_UNAVAILABLE_ERROR } from "@/lib/chat-turn"
 import { createHandoffTool, type Handoff } from "@/lib/handoff-tool"
 import { anthropicAllowed } from "@/lib/ai-consent-store"
-import { chatModel, chatModelCost, followUpModel } from "@/lib/model"
+import {
+  chatModel,
+  chatModelCost,
+  followUpModel,
+  reportableTurnError,
+  reportModelStreamError,
+} from "@/lib/model"
 import {
   createSandboxTools,
   takeScreenshot,
@@ -1001,7 +1008,7 @@ export const chatAgent = chat
 
       // A failed turn leaves the run alive, so the global onFailure never sees it
       if (error && !refused) {
-        Sentry.captureException(error, {
+        Sentry.captureException(reportableTurnError(error), {
           tags: { "trigger.task": "chat", "trigger.run": runId },
           extra: { chatId, turn },
         })
@@ -1204,6 +1211,8 @@ export const chatAgent = chat
           "usage.web_cost": turnModelUsage.webCost,
           "usage.consultation_cost": turnModelUsage.consultationCost,
         }),
+        "usage.guard_cost": turnModelUsage.guardCost,
+        "usage.follow_up_cost": turnModelUsage.followUpCost,
         "usage.credited": turnModelUsage.credited,
       })
 
@@ -1396,6 +1405,7 @@ export const chatAgent = chat
           })
 
         return streamText({
+          onError: reportModelStreamError,
           model:
             subscriptionModel ??
             chatModel(history, { anthropic: turnModelUsage.anthropic }),
@@ -1477,7 +1487,9 @@ export const chatAgent = chat
               }),
             }
           },
-          onStepEnd: async ({ usage, model, finishReason }) => {
+          onStepEnd: async (step) => {
+            observeModelStep("chat", step)
+            const { usage, model, finishReason } = step
             turnModelUsage.lastFinishReason = finishReason
             turnModelUsage.cost += appModelCost(chatgptSelected, () =>
               chatModelCost(usage, model.modelId)

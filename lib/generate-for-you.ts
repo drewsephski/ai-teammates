@@ -1,3 +1,4 @@
+import { observeModelStep } from "@/lib/model-telemetry"
 import { RANK_OUTPUT_TOKENS, type ScanBudget } from "@/lib/for-you-budget"
 import { Output, streamText, type LanguageModel } from "ai"
 
@@ -158,8 +159,11 @@ Rules:
     // The gateway rate-limits per minute; a short retry beats failing the scan
     maxRetries: 2,
     abortSignal: signal,
-    onStepEnd: async ({ usage, stepNumber, model }) =>
-      budget.charge(usage, stepNumber, model.modelId),
+    onStepEnd: async (step) => {
+      observeModelStep("for-you-rank", step)
+      const { usage, stepNumber, model } = step
+      return budget.charge(usage, stepNumber, model.modelId)
+    },
   })
   const finishReason = await result.finishReason
   budget.assertSettled()

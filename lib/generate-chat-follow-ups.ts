@@ -1,3 +1,4 @@
+import { observeModelStep } from "@/lib/model-telemetry"
 import {
   Output,
   streamText,
@@ -52,7 +53,10 @@ export async function generateChatFollowUps({
     output: Output.object({ schema: followUpsSchema }),
     maxRetries: 0,
     abortSignal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    onStepEnd: async ({ usage, model }) => onUsage(usage, model.modelId),
+    onStepEnd: async (step) => {
+      observeModelStep("follow-ups", step)
+      return onUsage(step.usage, step.model.modelId)
+    },
   })
   const finishReason = await result.finishReason
   if (finishReason !== "stop")

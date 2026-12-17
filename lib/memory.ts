@@ -30,11 +30,14 @@ import {
   selectCore,
 } from "@/lib/memory-policy"
 
+import { observeEmbedding } from "@/lib/model-telemetry"
+
 // 1024 dimensions, matching memories.embedding
 const embeddingModel = neon.embeddingModel("qwen3-embedding-0-6b")
 
 export async function embedText(value: string) {
-  const { embedding } = await embed({ model: embeddingModel, value })
+  const { embedding, usage } = await embed({ model: embeddingModel, value })
+  observeEmbedding(usage?.tokens)
   return embedding
 }
 

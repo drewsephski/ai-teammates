@@ -3,7 +3,9 @@ import { anthropic } from "@ai-sdk/anthropic"
 import { neon } from "@neon/ai-sdk-provider"
 import * as Sentry from "@sentry/node"
 import {
+  AISDKError,
   APICallError,
+  RetryError,
   wrapLanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
@@ -23,6 +25,28 @@ type StreamPart =
 const claudeModelId = "claude-haiku-5-5"
 const textModelId = "glm-5-3-flash"
 const visionModelId = "gpt-5-6-luna"
+
+// ChatGPT model names come from an account-specific catalog. Never send
+// arbitrary provider names or model IDs to diagnostics.
+export function modelTelemetryLabel({
+  provider,
+  modelId,
+}: {
+  provider: string
+  modelId: string
+}) {
+  if (provider.startsWith("chatgpt-plan."))
+    return { "ai.provider": "chatgpt", "ai.model": "subscription" }
+  switch (modelId) {
+    case claudeModelId:
+      return { "ai.provider": "anthropic", "ai.model": claudeModelId }
+    case textModelId:
+    case visionModelId:
+      return { "ai.provider": "neon", "ai.model": modelId }
+    default:
+      return { "ai.provider": "other", "ai.model": "other" }
+  }
+}
 
 // Keep the existing v3 provider's public prompt type while sharing replay repair
 // with the native v4 OpenAI provider.
@@ -301,6 +325,19 @@ function modelErrorFields(error: unknown) {
     "error.type": "APICallError",
     ...(error.statusCode && { "http.status_code": error.statusCode }),
   }
+}
+
+// SDK errors may contain the entire request and response. Preserve ordinary
+// worker exceptions, but never attach the provider error as the cause.
+export function reportableTurnError(error: unknown) {
+  if (!AISDKError.isInstance(error)) return error
+  const last = RetryError.isInstance(error) ? error.lastError : error
+  const status = APICallError.isInstance(last) ? last.statusCode : undefined
+  return new Error(
+    typeof status === "number"
+      ? `AI SDK request failed (HTTP ${status})`
+      : "AI SDK request failed"
+  )
 }
 
 export function reportModelStreamError({ error }: { error: unknown }) {

@@ -1,3 +1,4 @@
+import { observeModelStep } from "@/lib/model-telemetry"
 import {
   streamText,
   isStepCount,
@@ -57,7 +58,10 @@ export async function generateConsultation({
     maxOutputTokens: 1800,
     maxRetries: 0,
     abortSignal: signal,
-    onStepEnd: async ({ usage, model }) => onUsage(usage, model.modelId),
+    onStepEnd: async (step) => {
+      observeModelStep("consultation", step)
+      return onUsage(step.usage, step.model.modelId)
+    },
   })
   const answer = (await result.text).trim()
   if ((await result.finishReason) !== "stop" || !answer)

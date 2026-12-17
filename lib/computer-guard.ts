@@ -1,3 +1,4 @@
+import { observeModelStep } from "@/lib/model-telemetry"
 import {
   Output,
   streamText,
@@ -101,7 +102,10 @@ export async function checkComputerGesture({
       // Under the computer lock's wait, so a parallel call isn't refused
       AbortSignal.timeout(15_000),
     ]),
-    onStepEnd: async ({ usage, model }) => onUsage(usage, model.modelId),
+    onStepEnd: async (step) => {
+      observeModelStep("guard", step)
+      return onUsage(step.usage, step.model.modelId)
+    },
   })
   // Output.object validates the JSON even when the provider stopped early.
   if ((await result.finishReason) !== "stop")
