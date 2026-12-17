@@ -44,16 +44,13 @@ import {
   exploreOtherSources,
   readDirectSources,
 } from "@/lib/for-you-sources"
-import {
-  FOR_YOU_MODEL_BUDGET,
-  generateForYou,
-  type ForYouContext,
-} from "@/lib/generate-for-you"
+import { generateForYou, type ForYouContext } from "@/lib/generate-for-you"
 import { postChatMessage } from "@/lib/chat-dispatch"
 import { planLimits } from "@/lib/billing-policy"
 import { getUserSettings } from "@/lib/memory"
 import { anthropicAllowed } from "@/lib/ai-consent-store"
-import { chatModelCost, followUpModel } from "@/lib/model"
+import { createScanBudget, FOR_YOU_MODEL_BUDGET } from "@/lib/for-you-budget"
+import { followUpModel } from "@/lib/model"
 import { tryWithSandboxLock, withSandboxLock } from "@/lib/sandbox-lock"
 import { teamOperationId } from "@/lib/team-policy"
 import { assertBotAccess, assertTeamAccess } from "@/lib/teammates"
@@ -348,20 +345,19 @@ async function runScan({ userId, has }: Caller, now: Date) {
 
   const scanId = randomUUID()
   const signal = AbortSignal.timeout(75_000)
-  const onUsage = async (
-    tokens: Parameters<typeof chatModelCost>[0],
-    step: number,
-    modelId: string
-  ) => {
-    await recordUsage([
-      {
-        userId,
-        kind: "ai",
-        amount: chatModelCost(tokens, modelId),
-        idempotencyKey: `for-you:${scanId}:${step}`,
-      },
-    ])
-  }
+  const budget = createScanBudget(
+    async (amount, step) => {
+      await recordUsage([
+        {
+          userId,
+          kind: "ai",
+          amount,
+          idempotencyKey: `for-you:${scanId}:${step}`,
+        },
+      ])
+    },
+    async () => (await getUsage(userId)).remaining.ai
+  )
   // Connected-app records go to Anthropic only with the account's v3 permission
   const model = followUpModel({ anthropic: await anthropicAllowed(userId) })
   const runtime = createReadOnlyRuntime(userId, accounts)
@@ -375,7 +371,7 @@ async function runScan({ userId, has }: Caller, now: Date) {
         runtime,
         model,
         signal,
-        onUsage,
+        budget,
       }),
       memoryContext(userId, now),
       feedbackFor(userId, now),
@@ -410,7 +406,7 @@ async function runScan({ userId, has }: Caller, now: Date) {
     context,
     model,
     signal,
-    onUsage,
+    budget,
   })
   await saveItems(userId, ranked, accounts, memory.timeZone, now)
   return { checked, failed }

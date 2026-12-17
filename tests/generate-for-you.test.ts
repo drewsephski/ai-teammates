@@ -3,11 +3,15 @@ import test from "node:test"
 import { simulateReadableStream } from "ai"
 import { MockLanguageModelV4 } from "ai/test"
 
+import { createScanBudget } from "../lib/for-you-budget"
+import { exploreOtherSources } from "../lib/for-you-sources"
 import type { ForYouRecord } from "../lib/for-you"
 import { generateForYou, type ForYouContext } from "../lib/generate-for-you"
 
+const remaining = async () => 40_000
 function modelReturning(output: unknown, prompts: string[] = []) {
   return new MockLanguageModelV4({
+    modelId: "glm-5-3-flash",
     doStream: async ({ prompt }) => {
       prompts.push(JSON.stringify(prompt))
       return {
@@ -119,9 +123,9 @@ test("returns several grounded, ranked suggestions and meters usage", async () =
       prompts
     ),
     signal: new AbortController().signal,
-    onUsage: async () => {
+    budget: createScanBudget(async () => {
       billed++
-    },
+    }, remaining),
   })
   assert.deepEqual(
     ranked.map((item) => item.record.id),
@@ -144,7 +148,7 @@ test("invented records and quotes never become suggestions", async () => {
       ],
     }),
     signal: new AbortController().signal,
-    onUsage: async () => {},
+    budget: createScanBudget(async () => {}, remaining),
   })
   assert.deepEqual(ranked, [])
 })
@@ -167,8 +171,124 @@ test("no model call when every record was already acted on", async () => {
       },
     }),
     signal: new AbortController().signal,
-    onUsage: async () => {},
+    budget: createScanBudget(async () => {}, remaining),
   })
   assert.deepEqual(ranked, [])
   assert.equal(called, false)
+})
+
+const sources = {
+  userId: "alice",
+  toolkits: ["other"],
+  signal: new AbortController().signal,
+  runtime: {
+    accounts: async () => [],
+    search: async () => ({ tools: [], guidance: null }),
+    schema: async () => undefined,
+    execute: async () => {
+      throw new Error("no live calls")
+    },
+  },
+}
+test("one scan prices exploration and ranking with distinct ledger steps", async () => {
+  const entries: number[][] = []
+  const budget = createScanBudget(async (amount, step) => {
+    entries.push([amount, step])
+  }, remaining)
+  await exploreOtherSources({
+    ...sources,
+    budget,
+    model: modelReturning("done"),
+  })
+  await generateForYou({
+    records,
+    context,
+    budget,
+    signal: sources.signal,
+    model: modelReturning({ candidates: [] }),
+  })
+  assert.deepEqual(entries, [
+    [18, 20],
+    [18, 0],
+  ])
+})
+test("an allowance lookup failure cannot become a partial scan", async () => {
+  const budget = createScanBudget(
+    async () => {},
+    async () => {
+      throw new Error("offline")
+    }
+  )
+  const model = modelReturning("done")
+  await assert.rejects(
+    exploreOtherSources({ ...sources, budget, model }),
+    /check recommendation allowance/
+  )
+  assert.equal(model.doStreamCalls.length, 0)
+})
+
+test("a ledger failure escapes SDK observers and partial-source recovery", async () => {
+  for (const phase of ["explore", "rank"]) {
+    const budget = createScanBudget(async () => {
+      throw new Error("ledger unavailable")
+    }, remaining)
+    const model = modelReturning({ candidates: [] })
+    await assert.rejects(
+      phase === "explore"
+        ? exploreOtherSources({ ...sources, budget, model })
+        : generateForYou({
+            records,
+            context,
+            budget,
+            model,
+            signal: sources.signal,
+          }),
+      /record recommendation usage/
+    )
+  }
+})
+test("a scan cannot spend the exploration cost twice and rechecks account headroom", async () => {
+  const budget = createScanBudget(async () => {}, remaining)
+  const inputTokens = 100_000
+  await budget.charge(
+    {
+      inputTokens,
+      outputTokens: 0,
+      totalTokens: inputTokens,
+      inputTokenDetails: {
+        noCacheTokens: inputTokens,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      outputTokenDetails: { textTokens: 0, reasoningTokens: 0 },
+    },
+    20,
+    "glm-5-3-flash"
+  )
+  const large = [{ role: "user" as const, content: "x".repeat(40_000) }]
+  await assert.rejects(budget.preflight("explore", large, ""), /budget/)
+  await budget.preflight("rank", large, "")
+  // The same input fits a fresh scan, but would cross this scan's combined ceiling.
+  const larger = [{ role: "user" as const, content: "x".repeat(90_000) }]
+  await createScanBudget(async () => {}, remaining).preflight(
+    "rank",
+    larger,
+    ""
+  )
+  await assert.rejects(budget.preflight("rank", larger, ""), /budget/)
+  const low = createScanBudget(
+    async () => {},
+    async () => 1
+  )
+  const model = modelReturning({ candidates: [] })
+  await assert.rejects(
+    generateForYou({
+      records,
+      context,
+      model,
+      budget: low,
+      signal: sources.signal,
+    })
+  )
+  assert.equal(model.doStreamCalls.length, 0)
 })

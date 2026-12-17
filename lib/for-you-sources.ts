@@ -1,10 +1,5 @@
-import {
-  isStepCount,
-  streamText,
-  tool,
-  type LanguageModel,
-  type LanguageModelUsage,
-} from "ai"
+import { EXPLORE_OUTPUT_TOKENS, type ScanBudget } from "@/lib/for-you-budget"
+import { isStepCount, streamText, tool, type LanguageModel } from "ai"
 import { z } from "zod"
 import { reportModelStreamError } from "@/lib/model"
 
@@ -222,18 +217,14 @@ export async function exploreOtherSources({
   runtime,
   model,
   signal,
-  onUsage,
+  budget,
 }: {
   userId: string
   toolkits: string[]
   runtime: ConnectorRuntime
   model: LanguageModel
   signal: AbortSignal
-  onUsage: (
-    usage: LanguageModelUsage,
-    step: number,
-    modelId: string
-  ) => Promise<void>
+  budget: ScanBudget
 }): Promise<SourceResult> {
   const result: SourceResult = { records: [], checked: [], failed: [] }
   if (!toolkits.length) return result
@@ -323,16 +314,21 @@ export async function exploreOtherSources({
       prompt: `Current UTC time: ${new Date().toISOString()}`,
       tools,
       stopWhen: isStepCount(Math.min(2 + toolkits.length * 2, 6)),
-      maxOutputTokens: 600,
+      maxOutputTokens: EXPLORE_OUTPUT_TOKENS,
+      prepareStep: async ({ messages, instructions }) => {
+        await budget.preflight("explore", messages, instructions)
+        return {}
+      },
       maxRetries: 2,
       abortSignal: signal,
       onStepEnd: async ({ usage, stepNumber, model }) =>
-        onUsage(usage, 20 + stepNumber, model.modelId),
+        budget.charge(usage, 20 + stepNumber, model.modelId),
     })
     await run.text
   } catch {
     signal.throwIfAborted()
   }
+  budget.assertSettled()
   result.failed.push(...toolkits.filter((t) => !result.checked.includes(t)))
   return result
 }
