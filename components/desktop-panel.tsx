@@ -161,6 +161,10 @@ function DesktopPanelProvider({
   const screenRef = React.useRef<HTMLDivElement | null>(null)
   const rfbRef = React.useRef<RFB | null>(null)
   const interactiveRef = React.useRef(false)
+  const connectedRef = React.useRef(false)
+  const clipboardEpoch = React.useRef(0)
+  const controlRequest = React.useRef(0)
+  const controlPending = React.useRef(false)
   // Only the latest connection attempt may report its status
   const attemptRef = React.useRef(0)
   const toggleRequestRef = React.useRef(0)
@@ -178,113 +182,189 @@ function DesktopPanelProvider({
     return screenRef.current
   }, [])
 
-  const connect = React.useCallback(async () => {
-    const attempt = ++attemptRef.current
-    rfbRef.current?.disconnect()
-    rfbRef.current = null
-    setStatus("connecting")
-    const startedAt = Date.now()
-
-    try {
-      const [connection, { default: RFB }] = await Promise.all([
-        getDesktopUrl(chatId),
-        import("@novnc/novnc"),
-      ])
-      if (attempt !== attemptRef.current) return
-      if (!connection.ok) {
-        // Expected outcomes arrive as data: production hides error text
-        setInUseBy(null)
-        setNotice(connection.message)
-        setStatus(connection.reason === "usage" ? "exhausted" : "unavailable")
-        if (connection.reason === "usage") refreshTime()
-        return
-      }
-      if (connection.missing) {
-        setInUseBy(null)
-        setStatus("missing")
-        return
-      }
-      setInUseBy(connection.inUseBy)
-      setControl(connection.control)
-
-      const address = new URL(connection.url, window.location.origin)
-      address.protocol = address.protocol === "https:" ? "wss:" : "ws:"
-      // Our own socket, so the close code tells a spent allowance from a drop
-      const socket = new WebSocket(address.toString())
-      let closeCode: number | undefined
-      socket.addEventListener("close", (event) => {
-        closeCode = event.code
-      })
-      const rfb = new RFB(getScreen(), socket)
-      rfb.scaleViewport = true
-      rfb.background = "transparent"
-      rfb.viewOnly = !interactiveRef.current
-      rfb.addEventListener("clipboard", (event: Event) => {
-        // Only while this viewer may type. A bot's copy stays on the computer.
-        if (!interactiveRef.current) return
-        const text = clampClipboardText(
-          (event as CustomEvent<{ text: string }>).detail?.text ?? ""
-        )
-        if (!text) return
-        // Never log the text. Fall back to a button when the write is blocked.
-        void navigator.clipboard.writeText(text).then(
-          () => setCopyText(null),
-          () => setCopyText(text)
-        )
-      })
-      rfb.addEventListener("connect", () => {
-        if (attempt !== attemptRef.current) return
-        setNotice(null)
-        setStatus("connected")
-        refreshTime()
-        Sentry.logger.info("Desktop connected", {
-          "chat.id": chatId,
-          "desktop.connect_ms": Date.now() - startedAt,
-        })
-        if (interactiveRef.current) rfb.focus()
-      })
-      rfb.addEventListener("disconnect", (event) => {
-        if (attempt !== attemptRef.current) return
-        rfbRef.current = null
-        const kind = desktopCloseKind(closeCode)
-        if (kind === "exhausted") {
-          setNotice(null)
-          setStatus("exhausted")
-          refreshTime()
-        } else if (
-          sessionCloseRetry(
-            closeCode,
-            endedRetryRef.current,
-            pausedByPersonRef.current
-          ) === "reconnect"
-        ) {
-          endedRetryRef.current = true
-          setNotice("Reconnecting")
-          void connectRef.current?.()
-        } else if (kind === "ended") {
-          setNotice(null)
-          setStatus("ended")
-        } else if (kind === "busy") {
-          setNotice(COMPUTERS_BUSY_ERROR)
-          setStatus("unavailable")
-        } else {
-          setStatus("disconnected")
-        }
-        // Unclean is the connection dropping, or never opening at all
-        if (kind === "dropped" && !event.detail.clean) {
-          Sentry.logger.warn("Desktop connection lost", { "chat.id": chatId })
-        }
-      })
-      rfbRef.current = rfb
-    } catch (error) {
-      if (attempt !== attemptRef.current) return
-      setStatus("disconnected")
-      Sentry.logger.error("Desktop failed to open", {
-        "chat.id": chatId,
-        ...(error instanceof Error && { "error.message": error.message }),
-      })
+  const setInteractive = React.useCallback((interactive: boolean) => {
+    if (!interactive) {
+      clipboardEpoch.current++
+      setCopyText(null)
     }
-  }, [chatId, getScreen, refreshTime])
+    interactiveRef.current = interactive
+    const rfb = rfbRef.current
+    if (!rfb) return
+    rfb.viewOnly = !interactive
+    if (interactive) rfb.focus()
+  }, [])
+
+  const changeControl = React.useCallback(
+    async (action: "take" | "release" | "resume") => {
+      if (
+        !connectedRef.current ||
+        !rfbRef.current ||
+        document.hidden ||
+        controlPending.current
+      )
+        return
+      const request = ++controlRequest.current
+      controlPending.current = true
+      if (action !== "take") setInteractive(false)
+      try {
+        const result = await setComputerControl(chatId, action)
+        if (request !== controlRequest.current || !connectedRef.current) return
+        if (!result.ok) {
+          toast.add({
+            type: "error",
+            title: "Couldn't change computer control",
+            description: result.message,
+          })
+          return
+        }
+        setInteractive(result.control.owner === "you")
+        setControl(result.control)
+      } catch {
+        if (request === controlRequest.current) {
+          toast.add({
+            type: "error",
+            title: "Couldn't change computer control",
+            description: "Try again.",
+          })
+        }
+      } finally {
+        if (request === controlRequest.current) controlPending.current = false
+      }
+    },
+    [chatId, setInteractive]
+  )
+
+  const connect = React.useCallback(
+    async (takeOnConnect = false) => {
+      const attempt = ++attemptRef.current
+      controlRequest.current++
+      controlPending.current = false
+      connectedRef.current = false
+      setInteractive(false)
+      rfbRef.current?.disconnect()
+      rfbRef.current = null
+      setStatus("connecting")
+      const startedAt = Date.now()
+
+      try {
+        const [connection, { default: RFB }] = await Promise.all([
+          getDesktopUrl(chatId),
+          import("@novnc/novnc"),
+        ])
+        if (attempt !== attemptRef.current) return
+        if (!connection.ok) {
+          // Expected outcomes arrive as data: production hides error text
+          setInUseBy(null)
+          setNotice(connection.message)
+          setStatus(connection.reason === "usage" ? "exhausted" : "unavailable")
+          if (connection.reason === "usage") refreshTime()
+          return
+        }
+        if (connection.missing) {
+          setInUseBy(null)
+          setStatus("missing")
+          return
+        }
+        setInUseBy(connection.inUseBy)
+        setControl(connection.control)
+
+        const address = new URL(connection.url, window.location.origin)
+        address.protocol = address.protocol === "https:" ? "wss:" : "ws:"
+        // Our own socket, so the close code tells a spent allowance from a drop
+        const socket = new WebSocket(address.toString())
+        let closeCode: number | undefined
+        socket.addEventListener("close", (event) => {
+          closeCode = event.code
+        })
+        const rfb = new RFB(getScreen(), socket)
+        rfb.scaleViewport = true
+        rfb.background = "transparent"
+        rfb.viewOnly = true
+        rfb.addEventListener("clipboard", (event: Event) => {
+          // Only while this viewer may type. A bot's copy stays on the computer.
+          if (
+            !interactiveRef.current ||
+            rfbRef.current !== rfb ||
+            document.hidden
+          )
+            return
+          const epoch = clipboardEpoch.current
+          const text = clampClipboardText(
+            (event as CustomEvent<{ text: string }>).detail?.text ?? ""
+          )
+          if (!text) return
+          // Never log the text. Fall back to a button when the write is blocked.
+          void navigator.clipboard.writeText(text).then(
+            () => {
+              if (epoch === clipboardEpoch.current) setCopyText(null)
+            },
+            () => {
+              if (epoch === clipboardEpoch.current) setCopyText(text)
+            }
+          )
+        })
+        rfb.addEventListener("connect", () => {
+          if (attempt !== attemptRef.current || connectedRef.current) return
+          connectedRef.current = true
+          setInteractive(connection.control.owner === "you")
+          setNotice(null)
+          setStatus("connected")
+          refreshTime()
+          Sentry.logger.info("Desktop connected", {
+            "chat.id": chatId,
+            "desktop.connect_ms": Date.now() - startedAt,
+          })
+          if (takeOnConnect && !document.hidden) void changeControl("take")
+        })
+        rfb.addEventListener("disconnect", (event) => {
+          if (attempt !== attemptRef.current) return
+          rfbRef.current = null
+          connectedRef.current = false
+          controlRequest.current++
+          controlPending.current = false
+          setInteractive(false)
+          setControl(null)
+          const kind = desktopCloseKind(closeCode)
+          if (kind === "exhausted") {
+            setNotice(null)
+            setStatus("exhausted")
+            refreshTime()
+          } else if (
+            sessionCloseRetry(
+              closeCode,
+              endedRetryRef.current,
+              pausedByPersonRef.current
+            ) === "reconnect"
+          ) {
+            endedRetryRef.current = true
+            setNotice("Reconnecting")
+            void connectRef.current?.()
+          } else if (kind === "ended") {
+            setNotice(null)
+            setStatus("ended")
+          } else if (kind === "busy") {
+            setNotice(COMPUTERS_BUSY_ERROR)
+            setStatus("unavailable")
+          } else {
+            setStatus("disconnected")
+          }
+          // Unclean is the connection dropping, or never opening at all
+          if (kind === "dropped" && !event.detail.clean) {
+            Sentry.logger.warn("Desktop connection lost", { "chat.id": chatId })
+          }
+        })
+        rfbRef.current = rfb
+      } catch (error) {
+        if (attempt !== attemptRef.current) return
+        setStatus("disconnected")
+        Sentry.logger.error("Desktop failed to open", {
+          "chat.id": chatId,
+          ...(error instanceof Error && { "error.message": error.message }),
+        })
+      }
+    },
+    [changeControl, chatId, getScreen, refreshTime, setInteractive]
+  )
 
   React.useEffect(() => {
     connectRef.current = connect
@@ -293,9 +373,14 @@ function DesktopPanelProvider({
   const disconnect = React.useCallback(() => {
     toggleRequestRef.current++
     attemptRef.current++
+    controlRequest.current++
+    controlPending.current = false
+    connectedRef.current = false
+    setInteractive(false)
+    setControl(null)
     rfbRef.current?.disconnect()
     rfbRef.current = null
-  }, [])
+  }, [setInteractive])
   const close = React.useCallback(() => {
     disconnect()
     setStatus("idle")
@@ -323,31 +408,14 @@ function DesktopPanelProvider({
     return true
   }, [open, chatId, close])
 
-  const changeControl = React.useCallback(
-    async (action: "take" | "release" | "resume") => {
-      const result = await setComputerControl(chatId, action)
-      if (!result.ok) {
-        toast.add({
-          type: "error",
-          title: "Couldn't change computer control",
-          description: result.message,
-        })
-        return
-      }
-      setControl(result.control)
-    },
-    [chatId]
-  )
-
   const openForLogin = React.useCallback(async () => {
     // Signing in is an explicit start, and the person needs the keys.
     pausedByPersonRef.current = false
     endedRetryRef.current = false
     setOpen(true)
     setFullscreen(true)
-    await connect()
-    await changeControl("take")
-  }, [connect, changeControl])
+    await connect(true)
+  }, [connect])
 
   const pause = React.useCallback(async () => {
     pausedByPersonRef.current = true
@@ -364,9 +432,7 @@ function DesktopPanelProvider({
         })
         return
       }
-      attemptRef.current++
-      rfbRef.current?.disconnect()
-      rfbRef.current = null
+      disconnect()
       setInUseBy(null)
       setStatus("paused")
     } catch {
@@ -378,14 +444,15 @@ function DesktopPanelProvider({
         description: "Try again.",
       })
     }
-  }, [chatId])
+  }, [chatId, disconnect])
 
   const reset = React.useCallback(async () => {
-    const attempt = ++attemptRef.current
+    disconnect()
+    const attempt = attemptRef.current
     const result = await resetDesktop(chatId)
     if (result.ok && attempt === attemptRef.current) await connect()
     return result
-  }, [chatId, connect])
+  }, [chatId, connect, disconnect])
 
   const attachScreen = React.useCallback(
     (slot: HTMLElement) => {
@@ -393,14 +460,6 @@ function DesktopPanelProvider({
     },
     [getScreen]
   )
-
-  const setInteractive = React.useCallback((interactive: boolean) => {
-    interactiveRef.current = interactive
-    const rfb = rfbRef.current
-    if (!rfb) return
-    rfb.viewOnly = !interactive
-    if (interactive) rfb.focus()
-  }, [])
 
   React.useEffect(() => {
     return disconnect
@@ -410,8 +469,13 @@ function DesktopPanelProvider({
   React.useEffect(() => {
     if (!open || status !== "connected") return
     const timer = setInterval(() => {
+      if (controlPending.current) return
+      const request = controlRequest.current
       getComputerInUse(chatId).then(
         ({ inUseBy, control: next }) => {
+          if (controlRequest.current !== request || !connectedRef.current)
+            return
+          setInteractive(next.owner === "you")
           setInUseBy(inUseBy)
           setControl(next)
         },
@@ -419,7 +483,7 @@ function DesktopPanelProvider({
       )
     }, 2_000)
     return () => clearInterval(timer)
-  }, [chatId, open, status])
+  }, [chatId, open, setInteractive, status])
 
   // The clock counts down from the server's figure, so refresh it now and then
   React.useEffect(() => {
@@ -427,10 +491,6 @@ function DesktopPanelProvider({
     const timer = setInterval(refreshTime, 60_000)
     return () => clearInterval(timer)
   }, [open, status, refreshTime])
-
-  React.useEffect(() => {
-    setInteractive(control?.owner === "you")
-  }, [control, setInteractive])
 
   const value = React.useMemo(
     () => ({
@@ -457,19 +517,24 @@ function DesktopPanelProvider({
       resumeTask: () => void changeControl("resume"),
       pasteClipboard: () => {
         const rfb = rfbRef.current
-        if (!rfb || control?.owner !== "you") return
+        if (!rfb || !interactiveRef.current || document.hidden) return
+        const epoch = clipboardEpoch.current
         void navigator.clipboard.readText().then(
           (text) => {
             const clipped = clampClipboardText(text)
-            if (clipped) rfb.clipboardPasteFrom(clipped)
+            if (clipped && epoch === clipboardEpoch.current && !document.hidden)
+              rfb.clipboardPasteFrom(clipped)
           },
           () => {}
         )
       },
       dismissCopy: () => {
-        if (!copyText) return
+        if (!copyText || !interactiveRef.current || document.hidden) return
+        const epoch = clipboardEpoch.current
         void navigator.clipboard.writeText(copyText).then(
-          () => setCopyText(null),
+          () => {
+            if (epoch === clipboardEpoch.current) setCopyText(null)
+          },
           () => {}
         )
       },

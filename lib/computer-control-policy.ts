@@ -9,6 +9,9 @@ import { leaseRunId } from "@/lib/computer-lease-policy"
 // Inside the gateway's 1 MB client payload and the 16 MB upstream payload.
 export const CLIPBOARD_TEXT_MAX_BYTES = 256 * 1024
 
+export const COMPUTER_CONTROL_INTERRUPTED =
+  "Open the computer before taking control."
+
 export const RESUME_TASK_TEXT =
   "I've handed the computer back. Re-read the screen and continue the task from where it stands."
 
