@@ -153,7 +153,7 @@ import { createFirecrawlClient } from "@/lib/firecrawl"
 import { createTavilyClient, tavilyCost } from "@/lib/tavily"
 import { createWebTools } from "@/lib/web-tools"
 import { createContextDevClient, contextDevCost } from "@/lib/context-dev"
-import { createSocialTools } from "@/lib/social-tools"
+import { createSocialTools, researchToolsForRun } from "@/lib/social-tools"
 import { createSecretTools } from "@/lib/secret-tools"
 import { hasUserSecret, loadUserSecretEnv } from "@/lib/user-secrets"
 import { isChatGPTSelected } from "@/lib/chatgpt-connection"
@@ -1210,6 +1210,7 @@ export const chatAgent = chat
       await Sentry.flush(2000)
     },
     run: async ({
+      ctx,
       chatId,
       clientData,
       messages,
@@ -1371,6 +1372,8 @@ export const chatAgent = chat
         const webToolsAvailable = "searchWeb" in tools && "readWebPage" in tools
         const socialToolsAvailable =
           "readReviews" in tools && "readSocialMedia" in tools
+        const turnTools = researchToolsForRun(tools, ctx.environment.type)
+        const researchSearch = "searchResearchTools" in turnTools
         const computerAvailable = "bash" in tools && usage.remaining.sandbox > 0
 
         // Stamped on the reply and kept in the transcript with it
@@ -1409,6 +1412,7 @@ export const chatAgent = chat
                 clock,
                 ownerEmails,
                 socialToolsAvailable,
+                researchSearch,
               }
             ),
             fantasyContext,
@@ -1419,7 +1423,7 @@ export const chatAgent = chat
             .filter(Boolean)
             .join("\n\n"),
           messages: history,
-          tools,
+          tools: turnTools,
           // After a handoff the rest of the turn is the other bot's to answer
           prepareStep: async ({ steps, messages }) => {
             const handoff = steps
@@ -1456,6 +1460,7 @@ export const chatAgent = chat
                       clock,
                       ownerEmails,
                       socialToolsAvailable,
+                      researchSearch,
                     }
                   ),
                   fantasySettingsInstructions(
