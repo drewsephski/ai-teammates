@@ -47,7 +47,8 @@ export function turnFailed(turn: {
   return (
     !!turn.error ||
     turn.finishReason === undefined ||
-    turn.finishReason === "error"
+    turn.finishReason === "error" ||
+    turn.finishReason === "interrupted"
   )
 }
 

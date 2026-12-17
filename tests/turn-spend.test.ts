@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { simulateReadableStream, streamText, tool } from "ai"
+import { simulateReadableStream, streamText, tool, toUIMessageChunk } from "ai"
 import { MockLanguageModelV4 } from "ai/test"
 import { z } from "zod"
 
@@ -34,12 +34,32 @@ const step = (input: unknown, output: unknown) => ({
   content: [call(input), result(output)],
 })
 
+test("local tool failures use the UI error formatter on SDK 7.1", () => {
+  const chunk = toUIMessageChunk(
+    {
+      type: "tool-error",
+      toolCallId: "step",
+      toolName: "readFile",
+      input: {},
+      error: new Error("private details"),
+    },
+    { redactToolErrors: true, onError: () => "Unavailable" }
+  )
+  assert.ok(chunk?.type === "tool-output-error")
+  assert.equal(chunk.errorText, "Unavailable")
+})
+
 test("a model that failed partway is a failed turn, a stopped or refused one isn't", () => {
   const base = { refused: false, stopped: false }
   assert.equal(turnFailed({ ...base, finishReason: "stop" }), false)
   assert.equal(turnFailed({ ...base, finishReason: "tool-calls" }), false)
   assert.equal(turnFailed({ ...base, finishReason: "length" }), false)
   assert.equal(turnFailed({ ...base, finishReason: "error" }), true)
+  assert.equal(turnFailed({ ...base, finishReason: "interrupted" }), true)
+  assert.equal(
+    turnFailed({ ...base, stopped: true, finishReason: "interrupted" }),
+    false
+  )
   // How Trigger.dev reports a provider that threw on a later step
   assert.equal(turnFailed({ ...base, finishReason: undefined }), true)
   assert.equal(turnFailed({ ...base, error: new Error("x") }), true)

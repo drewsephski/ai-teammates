@@ -263,8 +263,17 @@ function ChatMessages({
     id: chatId,
     messages: initialMessages,
     transport: chatTransport,
-    onFinish: ({ message, isAbort, isError }) => {
+    onFinish: ({ message, isAbort, isError, finishReason }) => {
       if (isAbort || isError) return
+      if (finishReason === "interrupted") {
+        setCompletion(undefined)
+        toast.add({
+          type: "error",
+          title: "Reply interrupted",
+          description: "Check the partial reply before trying again.",
+        })
+        return
+      }
       const finished = chatActivity([message], "ready", {
         botIds: identities.map((bot) => bot.id),
         fallbackBotId,

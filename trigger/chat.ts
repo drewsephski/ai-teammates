@@ -335,6 +335,8 @@ export const chatAgent = chat
     onValidateMessages: ({ chatId, messages }) =>
       validateWorkerChatMessages(chatId, messages),
     uiMessageStreamOptions: {
+      // SDK 7.1 otherwise permits tool errors to retain the model's raw text.
+      redactToolErrors: true,
       onError: (error) => {
         if (isModelUnavailable(error)) return MODEL_UNAVAILABLE_ERROR
         // A computer step the gate refused on purpose says why on its card
