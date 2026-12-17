@@ -7,6 +7,7 @@ import {
 } from "ai"
 import type { Bot } from "@/db/schema"
 import { botPersonalityInstructions } from "@/lib/bot-personality"
+import { reportModelStreamError } from "@/lib/model"
 
 // An isolated advisory call, not a managed chat turn. It has no delegation,
 // write, desktop, or connected-app action tools, so consultations cannot recurse.
@@ -34,7 +35,8 @@ export async function generateConsultation({
 }) {
   const result = streamText({
     model,
-    system: [
+    onError: reportModelStreamError,
+    instructions: [
       `You are ${bot.name}, an AI teammate. Your job: ${bot.job}.`,
       bot.instructions,
       botPersonalityInstructions,

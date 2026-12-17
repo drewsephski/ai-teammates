@@ -12,7 +12,11 @@ import {
   type ForYouFeedback,
   type ForYouRecord,
 } from "@/lib/for-you"
-import { chatModelBound, followUpModel } from "@/lib/model"
+import {
+  chatModelBound,
+  followUpModel,
+  reportModelStreamError,
+} from "@/lib/model"
 
 // Ceiling for one scan, in millionths of a dollar. A typical scan is one
 // ranking call over ~8k tokens, plus a short exploration for uncommon apps.
@@ -149,7 +153,8 @@ export async function generateForYou({
     throw new Error("Recommendation search reached its budget")
   const result = streamText({
     model,
-    system: `You are the chief of staff for the person described in the input. From the verified records, pick up to 8 concrete tasks their AI teammates could take off their plate right now, best first. Return an empty list when nothing deserves their attention; showing nothing beats showing filler.
+    onError: reportModelStreamError,
+    instructions: `You are the chief of staff for the person described in the input. From the verified records, pick up to 8 concrete tasks their AI teammates could take off their plate right now, best first. Return an empty list when nothing deserves their attention; showing nothing beats showing filler.
 
 Think about their whole day, not just one kind of work. Good tasks, roughly in the order people value them:
 - reply: a real person wrote to them and is waiting (a question, a request, an introduction, a personal note). Not mail they sent, not automated or bulk mail, not a thread they already replied in. Draft a reply for their review.
@@ -182,7 +187,6 @@ Rules:
     onStepEnd: async ({ usage, stepNumber, model }) =>
       onUsage(usage, stepNumber, model.modelId),
   })
-  await result.text
   if ((await result.finishReason) !== "stop")
     throw new Error("Recommendation generation did not complete")
   const { candidates } = await result.output

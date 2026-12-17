@@ -14,7 +14,7 @@ import {
   type ComputerGesture,
   type GuardVerdict,
 } from "@/lib/computer-approval-policy"
-import { chatModel } from "@/lib/model"
+import { chatModel, reportModelStreamError } from "@/lib/model"
 
 // The guard sees only the server's own screenshot and the gesture: never the
 // chat, the bot's summary or its reasoning, so neither the bot nor a page can
@@ -89,7 +89,8 @@ export async function checkComputerGesture({
   ]
   const result = streamText({
     model: model ?? chatModel(messages, { anthropic }),
-    system: guardInstructions,
+    instructions: guardInstructions,
+    onError: reportModelStreamError,
     messages,
     // Room for low-effort reasoning as well as the short JSON answer
     maxOutputTokens: 3000,
@@ -102,6 +103,8 @@ export async function checkComputerGesture({
     ]),
     onStepEnd: async ({ usage, model }) => onUsage(usage, model.modelId),
   })
-  await result.text
-  return guardVerdict(guardOutputSchema.parse(await result.output))
+  // Output.object validates the JSON even when the provider stopped early.
+  if ((await result.finishReason) !== "stop")
+    throw new Error("Computer guard did not complete")
+  return guardVerdict(await result.output)
 }

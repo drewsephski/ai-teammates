@@ -356,13 +356,13 @@ test("Claude is called as Haiku 5.5 at low effort, cached, with stale thinking d
 
   const result = streamText({
     model: chatModel([], { anthropic: true }),
-    system: "You are Quill",
+    instructions: "You are Quill",
     messages: [
       {
         role: "user",
         content: [
           { type: "text", text: "What's on screen?" },
-          { type: "image", image: "AAAA", mediaType: "image/png" },
+          { type: "file", data: "AAAA", mediaType: "image/png" },
         ],
       },
     ],

@@ -11,10 +11,10 @@ import {
   parseFollowUps,
 } from "@/lib/chat-follow-ups"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
-import { followUpModel } from "@/lib/model"
+import { followUpModel, reportModelStreamError } from "@/lib/model"
 
 // This is a separate, tool-free suggestion call, not the managed chat turn.
-// Keep the model injectable for tests; production always uses GLM 5.3 Flash.
+// The caller selects the model based on the account's AI permission.
 export async function generateChatFollowUps({
   model = followUpModel(),
   messages,
@@ -36,7 +36,8 @@ export async function generateChatFollowUps({
 }) {
   const result = streamText({
     model,
-    system: followUpInstructions,
+    instructions: followUpInstructions,
+    onError: reportModelStreamError,
     prompt: JSON.stringify({
       teammate: profile.slice(0, 3000),
       capabilities: capabilities ?? {
@@ -53,7 +54,6 @@ export async function generateChatFollowUps({
     abortSignal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     onStepEnd: async ({ usage, model }) => onUsage(usage, model.modelId),
   })
-  await result.text
   const finishReason = await result.finishReason
   if (finishReason !== "stop")
     throw new Error(`Follow-up generation ended with ${finishReason}`)

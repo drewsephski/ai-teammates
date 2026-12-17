@@ -117,6 +117,7 @@ export function withoutEarlierImages<P extends readonly { role: string }[]>(
 // The native Responses route needs image-data to interpret them as images.
 function withModelDefaults(options: CallOptions, vision: boolean): CallOptions {
   const provider = vision ? "openai" : "neon"
+  const prompt = withoutEarlierImages(normalizeFailedToolCalls(options.prompt))
   return {
     ...options,
     providerOptions: {
@@ -126,10 +127,7 @@ function withModelDefaults(options: CallOptions, vision: boolean): CallOptions {
         ...options.providerOptions?.[provider],
       },
     },
-    prompt: (vision
-      ? normalizeFailedToolCalls(options.prompt)
-      : withoutEarlierImages(normalizeFailedToolCalls(options.prompt))
-    ).map((message) => {
+    prompt: prompt.map((message) => {
       if (message.role !== "tool") return message
       return {
         ...message,
@@ -295,12 +293,25 @@ export function withFallback(
   }
 }
 
+// The SDK's default onError prints the entire provider error, which can
+// include prompts, attached files and response bodies. Log only classification.
+function modelErrorFields(error: unknown) {
+  if (!APICallError.isInstance(error)) return { "error.type": "ModelError" }
+  return {
+    "error.type": "APICallError",
+    ...(error.statusCode && { "http.status_code": error.statusCode }),
+  }
+}
+
+export function reportModelStreamError({ error }: { error: unknown }) {
+  Sentry.logger.warn("Model stream failed", modelErrorFields(error))
+}
+
 function reportFallback(error: unknown) {
-  Sentry.logger.warn("Anthropic unavailable; using Neon AI Gateway", {
-    "error.type": error instanceof Error ? error.name : "UnknownError",
-    ...(APICallError.isInstance(error) &&
-      error.statusCode && { "http.status_code": error.statusCode }),
-  })
+  Sentry.logger.warn(
+    "Anthropic unavailable; using Neon AI Gateway",
+    modelErrorFields(error)
+  )
 }
 
 export type ChatModelOptions = {
