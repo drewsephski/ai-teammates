@@ -1,25 +1,49 @@
 "use client"
 
-import { useId, useState } from "react"
+import { useId, useState, type FormEvent } from "react"
 import Link from "next/link"
 import { ArrowRightIcon, CheckIcon } from "lucide-react"
 import { joinWaitlist } from "@/actions/app-waitlist"
 import styles from "./app-waitlist.module.css"
 
-// The native Mac app's waitlist. The iPhone app is on the App Store and has
-// its own download links (lib/app-download.ts).
-export function AppWaitlist({ compact = false }: { compact?: boolean }) {
-  const id = useId()
+// Shared by the download page and the in-app "Get the app" dialog.
+export function useMacWaitlistSignup() {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const [joined, setJoined] = useState(false)
 
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending) return
+    const data = new FormData(event.currentTarget)
+    setError("")
+    setPending(true)
+    try {
+      const result = await joinWaitlist({
+        email: data.get("email"),
+        platforms: ["mac"],
+        website: data.get("website"),
+      })
+      if (result.ok) setJoined(true)
+      else setError(result.error)
+    } catch {
+      setError("Couldn't connect. Check your connection and try again.")
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return { pending, error, joined, submit }
+}
+
+// The native Mac app's waitlist. The iPhone app is on the App Store and has
+// its own download links (lib/app-download.ts).
+export function AppWaitlist() {
+  const id = useId()
+  const { pending, error, joined, submit } = useMacWaitlistSignup()
+
   return (
-    <section
-      className={styles.panel}
-      data-compact={compact}
-      aria-labelledby={`${id}-title`}
-    >
+    <section className={styles.panel} aria-labelledby={`${id}-title`}>
       <span className={styles.eyebrow}>Mac · Coming soon</span>
       <h2 id={`${id}-title`}>Krafty for Mac</h2>
       <p className={styles.description}>
@@ -37,29 +61,7 @@ export function AppWaitlist({ compact = false }: { compact?: boolean }) {
           </Link>
         </div>
       ) : (
-        <form
-          className={styles.form}
-          onSubmit={async (event) => {
-            event.preventDefault()
-            if (pending) return
-            const data = new FormData(event.currentTarget)
-            setError("")
-            setPending(true)
-            try {
-              const result = await joinWaitlist({
-                email: data.get("email"),
-                platforms: ["mac"],
-                website: data.get("website"),
-              })
-              if (result.ok) setJoined(true)
-              else setError(result.error)
-            } catch {
-              setError("Couldn't connect. Check your connection and try again.")
-            } finally {
-              setPending(false)
-            }
-          }}
-        >
+        <form className={styles.form} onSubmit={submit}>
           <label className={styles.emailLabel} htmlFor={`${id}-email`}>
             Email address
           </label>

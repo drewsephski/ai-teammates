@@ -125,16 +125,6 @@
   font-size: 14px;
   margin-top: 20px;
 }
-.panel[data-compact="true"] {
-  padding: 24px;
-  margin-bottom: 0;
-}
-.panel[data-compact="true"] h2 {
-  font-size: 28px;
-}
-.panel[data-compact="true"] .submitRow {
-  flex-direction: column;
-}
 @media (max-width: 540px) {
   .submitRow {
     flex-direction: column;
