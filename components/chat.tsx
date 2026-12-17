@@ -1,6 +1,10 @@
 "use client"
 
 import { useChat } from "@ai-sdk/react"
+import {
+  dataPartSchemas,
+  messageMetadataSchema,
+} from "@/lib/chat-message-validation"
 import * as Sentry from "@sentry/nextjs"
 import type { TriggerChatTransport } from "@trigger.dev/sdk/chat"
 import { useTriggerChatTransport } from "@trigger.dev/sdk/chat/react"
@@ -260,6 +264,8 @@ function ChatMessages({
     status,
     stop: stopLocal,
   } = useChat<ChatUIMessage>({
+    dataPartSchemas,
+    messageMetadataSchema,
     id: chatId,
     messages: initialMessages,
     transport: chatTransport,

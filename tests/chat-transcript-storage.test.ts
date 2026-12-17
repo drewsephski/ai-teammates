@@ -250,6 +250,42 @@ it("reads legacy history until Neon owns the chat, including empty history", asy
   assert.equal((await legacyStorage.load(scope)).messages.length, 2)
 })
 
+it("a malformed stored part blocks a tail-only save without erasing the document", async () => {
+  const chatId = "invalid_stored_part"
+  await db
+    .insert(schema.chats)
+    .values({ id: chatId, userId: "storage_failure_user" })
+  const entries = [
+    { id: "old", final: true, message: message("old") },
+    {
+      id: "bad",
+      final: true,
+      message: {
+        id: "bad",
+        role: "assistant",
+        parts: [{ type: "data-turnUsage", data: { spent: -1 } }],
+      },
+    },
+  ]
+  await db.insert(schema.chatTranscripts).values({ chatId, entries })
+  await runInMockTaskContext(async () => {
+    await assert.rejects(
+      transcriptStorage.load({ chatId, clientData: undefined }),
+      /Invalid chat data/
+    )
+    await assert.rejects(
+      transcriptStorage.save(context(chatId), changeset(["new"])),
+      /save blocked after a failed load/
+    )
+  })
+  const { eq } = await import("drizzle-orm")
+  const [row] = await db
+    .select()
+    .from(schema.chatTranscripts)
+    .where(eq(schema.chatTranscripts.chatId, chatId))
+  assert.deepEqual(row.entries, entries)
+})
+
 it("a failed Neon boot read cannot replace full history with a recovered stream tail", async () => {
   const chatId = "failed_neon_load"
   await db

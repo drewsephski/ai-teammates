@@ -13,6 +13,7 @@ import { db } from "@/db"
 import { chatAttachments, chats, chatTranscripts } from "@/db/schema"
 
 import { chatAttachmentReferences } from "@/lib/chat-attachment-policy"
+import { assertChatMessages } from "@/lib/chat-message-validation"
 
 // The chat agent's transcript storage, in Neon instead of Trigger.dev.
 //
@@ -81,12 +82,16 @@ export function createChatTranscriptStorage(
             .from(chats)
             .where(eq(chats.id, scope.chatId))
           if (!liveChat) return { messages: [], state: null }
-          return await legacyStorage.load<TUIMessage>(scope, opts)
+          const legacy = await legacyStorage.load<TUIMessage>(scope, opts)
+          await assertChatMessages(legacy.messages)
+          return legacy
         }
         const page = pageTranscript(row.entries as Entry[], opts)
+        const messages = page.entries.map((entry) => entry.message)
+        await assertChatMessages(messages)
         return {
           // The runtime supplies the concrete UIMessage type on read.
-          messages: page.entries.map((entry) => entry.message) as TUIMessage[],
+          messages: messages as TUIMessage[],
           nextCursor: page.nextCursor,
           nonFinalIds: page.entries
             .filter((entry) => !entry.final)
