@@ -6,6 +6,7 @@ import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
 import { db } from "@/db"
 import { bots, computers } from "@/db/schema"
 import {
+  COMPUTER_CONTROL_INTERRUPTED,
   computerControlView,
   isHumanLease,
   parseHumanLease,
@@ -418,8 +419,13 @@ export async function readComputerControl(userId: string, now = Date.now()) {
 export async function takeHumanComputerLease(
   userId: string,
   chatId: string,
-  now = Date.now()
+  now = Date.now(),
+  signal?: AbortSignal
 ) {
+  const assertConnected = () => {
+    if (signal?.aborted) throw new Error(COMPUTER_CONTROL_INTERRUPTED)
+  }
+  assertConnected()
   return db.transaction(async (tx) => {
     const [current] = await tx
       .select({
@@ -431,6 +437,7 @@ export async function takeHumanComputerLease(
       .from(computers)
       .where(eq(computers.userId, userId))
       .for("update")
+    assertConnected()
     if (!current) throw new Error("Your computer has not been provisioned yet.")
     const decision = takeControlDecision(
       current,
@@ -451,6 +458,7 @@ export async function takeHumanComputerLease(
         updatedAt: at,
       })
       .where(eq(computers.userId, userId))
+    assertConnected()
     return {
       replacedRunId: decision.replacedRunId,
       control: computerControlView(

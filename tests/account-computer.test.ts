@@ -900,6 +900,17 @@ test("a person's lease is not a bot, and a bot cannot wait it out", async () => 
     },
     { waitMs: 0 }
   )
+  // A request cancelled before committing cannot replace the active bot lease.
+  const viewer = new AbortController()
+  const takeover = computer.takeHumanComputerLease(
+    user,
+    "chat_human",
+    undefined,
+    viewer.signal
+  )
+  viewer.abort()
+  await assert.rejects(takeover, /Open the computer before taking control/)
+  assert.equal(await computer.computerLeaseHeld(user, "ai:run_agent:2"), true)
   const swapped = await computer.takeHumanComputerLease(user, "chat_human")
   assert.equal(swapped.replacedRunId, "run_agent")
   assert.equal(swapped.control.resumeAvailable, true)

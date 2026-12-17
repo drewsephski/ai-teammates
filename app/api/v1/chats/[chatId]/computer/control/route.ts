@@ -10,6 +10,8 @@ export const POST = apiRoute<Context>(
     const { action } = computerControlActionSchema.parse(
       await readJson(request)
     )
-    return setComputerControl(userId, (await params).chatId, action)
+    return setComputerControl(userId, (await params).chatId, action, {
+      signal: request.signal,
+    })
   }
 )

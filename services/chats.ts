@@ -279,6 +279,7 @@ export async function setComputerControl(
   chatId: string,
   action: ComputerControlAction,
   deps: {
+    signal?: AbortSignal
     cancelRun?: (runId: string) => Promise<void>
     postMessage?: typeof postChatMessage
   } = {}
@@ -286,7 +287,12 @@ export async function setComputerControl(
   await ownedChat(userId, chatId)
   const { action: chosen } = computerControlActionSchema.parse({ action })
   if (chosen === "take") {
-    const taken = await takeHumanComputerLease(userId, chatId)
+    const taken = await takeHumanComputerLease(
+      userId,
+      chatId,
+      undefined,
+      deps.signal
+    )
     if (taken.replacedRunId)
       await (deps.cancelRun ?? cancelAgentRun)(taken.replacedRunId).catch(
         (error: unknown) => {
