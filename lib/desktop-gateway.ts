@@ -13,7 +13,15 @@ import {
 } from "@/lib/account-computer"
 import { createDesktopInputGate } from "@/lib/desktop-input-gate"
 import { desktopAuth } from "@/lib/desktop-gateway-auth"
-import { TicketReplayGuard, verifyDesktopTicket } from "@/lib/desktop-ticket"
+import {
+  desktopViewerId,
+  TicketReplayGuard,
+  verifyDesktopTicket,
+} from "@/lib/desktop-ticket"
+import {
+  confirmDesktopViewer,
+  registerDesktopViewer,
+} from "@/lib/desktop-viewer-registry"
 import { db } from "@/db"
 import { chats } from "@/db/schema"
 import {
@@ -61,7 +69,9 @@ async function desktopUser(
       process.env.CLERK_SECRET_KEY ?? "",
       usedTickets
     )
-    return holder ? { userId: holder.userId } : null
+    return holder
+      ? { userId: holder.userId, viewerId: desktopViewerId(credentials.ticket) }
+      : null
   }
   const session = await clerk.authenticateRequest(
     new Request(url, { headers: credentials.headers }),
@@ -69,7 +79,7 @@ async function desktopUser(
   )
   const auth = session.toAuth()
   if (!auth?.userId) return null
-  return { userId: auth.userId }
+  return { userId: auth.userId, viewerId: undefined }
 }
 
 export async function upgradeDesktop(
@@ -135,6 +145,19 @@ export async function upgradeDesktop(
       if (socket.destroyed) return cleanup()
       sockets.handleUpgrade(request, socket, head, (viewer) => {
         client = viewer
+        const unregister = auth.viewerId
+          ? registerDesktopViewer(auth.viewerId, {
+              userId,
+              chatId,
+              confirm: (signal) => confirmDesktopViewer(viewer, signal),
+              isOpen: () =>
+                !socket.destroyed &&
+                viewer.readyState === WebSocket.OPEN &&
+                upstream.readyState === WebSocket.OPEN,
+            })
+          : undefined
+        viewer.once("close", () => unregister?.())
+        upstream.once("close", () => unregister?.())
         openViewers.set(userId, (openViewers.get(userId) ?? 0) + 1)
         // Fail closed until the lease is known, and again whenever a read
         // fails. An allow is not cached: the next chunk reads the lease.
@@ -202,7 +225,12 @@ export async function upgradeDesktop(
           // The last screen on this process left. An agent lease stays with
           // its turn. An interrupted task stays too, so Resume still finds it
           // after a blip; only an idle human lease is cleared.
-          void releaseHumanComputerLease(userId).catch(() => {})
+          void releaseHumanComputerLease(
+            userId,
+            ["idle"],
+            undefined,
+            () => !openViewers.has(userId)
+          ).catch(() => {})
         })
       })
     })

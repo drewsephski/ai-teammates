@@ -37,10 +37,15 @@ import {
   touchComputer,
 } from "@/lib/account-computer"
 import {
+  COMPUTER_CONTROL_INTERRUPTED,
   computerControlActionSchema,
   RESUME_TASK_TEXT,
   type ComputerControlAction,
 } from "@/lib/computer-control-policy"
+import {
+  endDesktopViewerControl,
+  liveDesktopViewer,
+} from "@/lib/desktop-viewer-registry"
 import { getComputerInfo } from "@/lib/e2b"
 import { SandboxMissingError } from "@/lib/sandbox-lifecycle"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
@@ -280,18 +285,37 @@ export async function setComputerControl(
   action: ComputerControlAction,
   deps: {
     signal?: AbortSignal
+    viewerId?: string
+    leaseId?: string
     cancelRun?: (runId: string) => Promise<void>
     postMessage?: typeof postChatMessage
   } = {}
 ) {
   await ownedChat(userId, chatId)
-  const { action: chosen } = computerControlActionSchema.parse({ action })
+  const {
+    action: chosen,
+    viewerId,
+    leaseId,
+  } = computerControlActionSchema.parse({
+    action,
+    viewerId: deps.viewerId,
+    leaseId: deps.leaseId,
+  })
   if (chosen === "take") {
+    const viewer = liveDesktopViewer(viewerId, userId, chatId)
+    if (
+      !viewer?.isLive() ||
+      deps.signal?.aborted ||
+      (viewer.confirm && !(await viewer.confirm(deps.signal)))
+    )
+      throw new Error(COMPUTER_CONTROL_INTERRUPTED)
     const taken = await takeHumanComputerLease(
       userId,
       chatId,
       undefined,
-      deps.signal
+      deps.signal,
+      viewer.isLive,
+      leaseId
     )
     if (taken.replacedRunId)
       await (deps.cancelRun ?? cancelAgentRun)(taken.replacedRunId).catch(
@@ -303,16 +327,19 @@ export async function setComputerControl(
       )
     return { control: taken.control }
   }
+  if (!leaseId) return { control: await readComputerControl(userId) }
   if (chosen === "release") {
+    endDesktopViewerControl(viewerId, userId, chatId)
     // Idle or interrupted. A resume already in flight keeps its key.
-    await releaseHumanComputerLease(userId, ["idle", "interrupted"])
+    await releaseHumanComputerLease(userId, ["idle", "interrupted"], leaseId)
     return { control: await readComputerControl(userId) }
   }
-  const claimed = await claimHumanResume(userId)
+  const claimed = await claimHumanResume(userId, undefined, leaseId)
   if (claimed) {
     // Free the computer before the message. A resuming lease is still a
     // human lease, and the bot's first computer call would stop if it saw one.
-    await releaseComputerLease(userId, claimed.resumingKey)
+    if (!(await releaseComputerLease(userId, claimed.resumingKey)))
+      return { control: await readComputerControl(userId) }
     try {
       await (deps.postMessage ?? postChatMessage)(
         claimed.chatId,
@@ -327,7 +354,6 @@ export async function setComputerControl(
     }
     return { control: await readComputerControl(userId) }
   }
-  await releaseHumanComputerLease(userId)
   return { control: await readComputerControl(userId) }
 }
 

@@ -224,7 +224,9 @@ Installed builds keep calling `POST /api/v1/chats/:chatId/desktop`, which still 
 
 `control` is `{ owner: "you" | "bot" | "none", chatId, botId, name, resumeAvailable }`. It is also added next to `inUseBy` on `GET /status`, `GET /computer`, and the desktop POST when a stream is returned. `inUseBy` stays a bot, or null when the person holds the computer, so older apps do not show a person as a bot.
 
-`POST /api/v1/chats/:chatId/computer/control` body `{ action: "take" | "release" | "resume" }` returns `{ control }`. Take control does not replace the sandbox. Resume frees the computer, then posts one chat message to the interrupted chat and bot, with an id fixed for that takeover. A repeat posts that same id. If the post fails and the computer is still free, the interrupted lease is put back. Hand control back does not post. Take before a computer exists is 409 `conflict` "Your computer has not been provisioned yet."
+`POST /api/v1/chats/:chatId/desktop` also returns a `viewerId` alongside the same ticket URL. `POST /api/v1/chats/:chatId/computer/control` returns `{ control }`. Send `{ action: "take", viewerId }` after the current viewer connects. The API and gateway share the live viewer in the custom server process. A different viewer does not grant control. A closed or missing requesting viewer receives a 409.
+
+Send the reported `control.leaseId` with `release` or `resume`. An ordinary sign-in viewer can supply its own unique `leaseId` with `take` to hand back that same lease if the response is lost. When finishing sign-in, include the original `viewerId` with `release` to invalidate that viewer's pending take. Handback gives up control without posting a message. An interrupted task can still show Resume while the computer is free, until another task uses it. Resume clears the matching handoff before posting to the original chat and bot. Retries use the same message ID. If the post fails, the task can be retried while the computer is still free.
 
 ### Phase 3: approvals
 

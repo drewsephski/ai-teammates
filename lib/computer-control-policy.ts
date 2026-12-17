@@ -17,6 +17,14 @@ export const RESUME_TASK_TEXT =
 
 export const computerControlActionSchema = z.object({
   action: z.enum(["take", "release", "resume"]),
+  viewerId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{43}$/)
+    .optional(),
+  leaseId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{16,64}$/)
+    .optional(),
 })
 
 export type ComputerControlAction = z.infer<
@@ -31,14 +39,15 @@ export type ComputerControl = {
   botId: string | null
   name: string | null
   resumeAvailable: boolean
+  leaseId?: string
 }
 
-export type HumanLeaseMode = "idle" | "interrupted" | "resuming"
+export type HumanLeaseMode = "idle" | "interrupted" | "released" | "resuming"
 
 // Token is one takeover. Resume uses it as the chat message id, so a repeat
 // of the same handoff cannot post a second message. Chat ids have no colons.
 const HUMAN_LEASE =
-  /^human:([^:]+):(idle|interrupted|resuming)(?::([A-Za-z0-9_-]+))?$/
+  /^human:([^:]+):(idle|interrupted|released|resuming)(?::([A-Za-z0-9_-]+))?$/
 
 export function humanLeaseKey(
   chatId: string,
@@ -99,8 +108,16 @@ export function computerControlView(
   lease: LeaseView,
   now: number
 ): ComputerControl {
-  if (!lease.runKey || !leaseActive(lease.expiresAt, now)) return emptyControl()
   const human = parseHumanLease(lease.runKey)
+  // Handback frees the computer but leaves the task available to Resume.
+  if (human?.mode === "released")
+    return {
+      ...emptyControl(),
+      chatId: lease.chatId ?? human.chatId,
+      resumeAvailable: true,
+      ...(human.token && { leaseId: human.token }),
+    }
+  if (!lease.runKey || !leaseActive(lease.expiresAt, now)) return emptyControl()
   if (human) {
     return {
       owner: "you",
@@ -108,6 +125,7 @@ export function computerControlView(
       botId: null,
       name: null,
       resumeAvailable: human.mode === "interrupted",
+      ...(human.token && { leaseId: human.token }),
     }
   }
   return {
@@ -152,8 +170,17 @@ export function takeControlDecision(
   replacedRunId: string | null
 } {
   const active = !!current.runKey && leaseActive(current.expiresAt, now)
+  const human = parseHumanLease(current.runKey)
+  if (human?.mode === "released") {
+    const chatId = current.chatId ?? human.chatId
+    return {
+      runKey: humanLeaseKey(chatId, "interrupted", token),
+      chatId,
+      botId: current.botId ?? null,
+      replacedRunId: null,
+    }
+  }
   if (active && current.runKey && isHumanLease(current.runKey)) {
-    const human = parseHumanLease(current.runKey)
     return {
       runKey: current.runKey,
       chatId: current.chatId ?? human?.chatId ?? viewerChatId,
@@ -195,9 +222,14 @@ export function resumeHandoff(
   fromKey: string
   resumingKey: string
 } | null {
-  if (!lease.runKey || !leaseActive(lease.expiresAt, now)) return null
+  if (!lease.runKey) return null
   const human = parseHumanLease(lease.runKey)
-  if (!human || (human.mode !== "interrupted" && human.mode !== "resuming"))
+  if (!human || human.mode === "idle") return null
+  if (
+    human.mode !== "released" &&
+    !(human.mode === "resuming" && lease.expiresAt === null) &&
+    !leaseActive(lease.expiresAt, now)
+  )
     return null
   const chatId = lease.chatId ?? human.chatId
   return {
@@ -215,6 +247,15 @@ export function resumeHandoff(
 // Clipboard text crosses only while the person holds the computer.
 export function clipboardSyncAllowed(owner: ControlOwner | null | undefined) {
   return owner === "you"
+}
+
+// Permission snapshots arrive while the user may be typing in the composer.
+// Only an explicit takeover or a click on the viewer should move focus.
+export function applyDesktopInputAccess(
+  viewer: { viewOnly: boolean },
+  interactive: boolean
+) {
+  viewer.viewOnly = !interactive
 }
 
 // Resume task posts one attended message. Hand control back does not.

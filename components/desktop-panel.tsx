@@ -41,11 +41,13 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useIsMobile } from "@/hooks/use-mobile"
 import {
+  applyDesktopInputAccess,
   clampClipboardText,
   computerBarLabel,
   computerStartLabel,
   sessionCloseRetry,
   type ComputerControl,
+  type ComputerControlAction,
 } from "@/lib/computer-control-policy"
 import {
   COMPUTERS_BUSY_ERROR,
@@ -79,7 +81,8 @@ type ComputerTime = {
 
 type DesktopPanelContextValue = {
   open: boolean
-  openForLogin: () => Promise<void>
+  openForLogin: (questionId: string) => Promise<void>
+  finishLogin: (questionId: string) => Promise<boolean>
   fullscreen: boolean
   setFullscreen: (open: boolean) => void
   toggle: () => void
@@ -160,11 +163,18 @@ function DesktopPanelProvider({
   // it can be moved between the panel and the dialog without reconnecting.
   const screenRef = React.useRef<HTMLDivElement | null>(null)
   const rfbRef = React.useRef<RFB | null>(null)
+  const viewerId = React.useRef<string | undefined>(undefined)
+  const loginHandoff = React.useRef<{
+    questionId: string
+    leaseId: string
+    viewerId?: string
+  } | null>(null)
+  const finishingLogin = React.useRef(false)
   const interactiveRef = React.useRef(false)
   const connectedRef = React.useRef(false)
   const clipboardEpoch = React.useRef(0)
   const controlRequest = React.useRef(0)
-  const controlPending = React.useRef(false)
+  const controlPending = React.useRef<ComputerControlAction | null>(null)
   // Only the latest connection attempt may report its status
   const attemptRef = React.useRef(0)
   const toggleRequestRef = React.useRef(0)
@@ -189,13 +199,11 @@ function DesktopPanelProvider({
     }
     interactiveRef.current = interactive
     const rfb = rfbRef.current
-    if (!rfb) return
-    rfb.viewOnly = !interactive
-    if (interactive) rfb.focus()
+    if (rfb) applyDesktopInputAccess(rfb, interactive)
   }, [])
 
   const changeControl = React.useCallback(
-    async (action: "take" | "release" | "resume") => {
+    async (action: "take" | "release" | "resume", loginLeaseId?: string) => {
       if (
         !connectedRef.current ||
         !rfbRef.current ||
@@ -203,11 +211,16 @@ function DesktopPanelProvider({
         controlPending.current
       )
         return
+      const leaseId = action === "take" ? loginLeaseId : control?.leaseId
+      if (action !== "take" && !leaseId) return
       const request = ++controlRequest.current
-      controlPending.current = true
+      controlPending.current = action
       if (action !== "take") setInteractive(false)
       try {
-        const result = await setComputerControl(chatId, action)
+        const result = await setComputerControl(chatId, action, {
+          viewerId: action === "take" ? viewerId.current : undefined,
+          leaseId,
+        })
         if (request !== controlRequest.current || !connectedRef.current) return
         if (!result.ok) {
           toast.add({
@@ -219,6 +232,12 @@ function DesktopPanelProvider({
         }
         setInteractive(result.control.owner === "you")
         setControl(result.control)
+        if (
+          action === "take" &&
+          result.control.owner === "you" &&
+          !document.hidden
+        )
+          rfbRef.current?.focus()
       } catch {
         if (request === controlRequest.current) {
           toast.add({
@@ -228,18 +247,19 @@ function DesktopPanelProvider({
           })
         }
       } finally {
-        if (request === controlRequest.current) controlPending.current = false
+        if (request === controlRequest.current) controlPending.current = null
       }
     },
-    [chatId, setInteractive]
+    [chatId, control?.leaseId, setInteractive]
   )
 
   const connect = React.useCallback(
     async (takeOnConnect = false) => {
       const attempt = ++attemptRef.current
       controlRequest.current++
-      controlPending.current = false
+      controlPending.current = null
       connectedRef.current = false
+      viewerId.current = undefined
       setInteractive(false)
       rfbRef.current?.disconnect()
       rfbRef.current = null
@@ -306,6 +326,7 @@ function DesktopPanelProvider({
         rfb.addEventListener("connect", () => {
           if (attempt !== attemptRef.current || connectedRef.current) return
           connectedRef.current = true
+          viewerId.current = connection.viewerId
           setInteractive(connection.control.owner === "you")
           setNotice(null)
           setStatus("connected")
@@ -314,14 +335,19 @@ function DesktopPanelProvider({
             "chat.id": chatId,
             "desktop.connect_ms": Date.now() - startedAt,
           })
-          if (takeOnConnect && !document.hidden) void changeControl("take")
+          const handoff = loginHandoff.current
+          if (takeOnConnect && handoff && !document.hidden) {
+            handoff.viewerId = connection.viewerId
+            void changeControl("take", handoff.leaseId)
+          }
         })
         rfb.addEventListener("disconnect", (event) => {
           if (attempt !== attemptRef.current) return
           rfbRef.current = null
           connectedRef.current = false
+          viewerId.current = undefined
           controlRequest.current++
-          controlPending.current = false
+          controlPending.current = null
           setInteractive(false)
           setControl(null)
           const kind = desktopCloseKind(closeCode)
@@ -374,8 +400,9 @@ function DesktopPanelProvider({
     toggleRequestRef.current++
     attemptRef.current++
     controlRequest.current++
-    controlPending.current = false
+    controlPending.current = null
     connectedRef.current = false
+    viewerId.current = undefined
     setInteractive(false)
     setControl(null)
     rfbRef.current?.disconnect()
@@ -389,6 +416,15 @@ function DesktopPanelProvider({
     setOpen(false)
     setFullscreen(false)
   }, [disconnect])
+
+  React.useEffect(() => {
+    function checkVisibility() {
+      if (document.hidden && controlPending.current === "take") close()
+    }
+    document.addEventListener("visibilitychange", checkVisibility)
+    return () =>
+      document.removeEventListener("visibilitychange", checkVisibility)
+  }, [close])
 
   const toggle = React.useCallback(async () => {
     if (open) {
@@ -408,14 +444,48 @@ function DesktopPanelProvider({
     return true
   }, [open, chatId, close])
 
-  const openForLogin = React.useCallback(async () => {
-    // Signing in is an explicit start, and the person needs the keys.
-    pausedByPersonRef.current = false
-    endedRetryRef.current = false
-    setOpen(true)
-    setFullscreen(true)
-    await connect(true)
-  }, [connect])
+  const openForLogin = React.useCallback(
+    async (questionId: string) => {
+      // Signing in is an explicit start, and the person needs the keys.
+      pausedByPersonRef.current = false
+      endedRetryRef.current = false
+      if (loginHandoff.current?.questionId !== questionId)
+        loginHandoff.current = { questionId, leaseId: crypto.randomUUID() }
+      setOpen(true)
+      setFullscreen(true)
+      await connect(true)
+    },
+    [connect]
+  )
+
+  const finishLogin = React.useCallback(
+    async (questionId: string) => {
+      if (finishingLogin.current) return false
+      const handoff = loginHandoff.current
+      if (!handoff || handoff.questionId !== questionId) return true
+      finishingLogin.current = true
+      close()
+      try {
+        const result = await setComputerControl(chatId, "release", {
+          leaseId: handoff.leaseId,
+          viewerId: handoff.viewerId,
+        })
+        if (!result.ok) throw new Error(result.message)
+        if (loginHandoff.current === handoff) loginHandoff.current = null
+        return true
+      } catch {
+        toast.add({
+          type: "error",
+          title: "Couldn't hand back computer control",
+          description: "Try again.",
+        })
+        return false
+      } finally {
+        finishingLogin.current = false
+      }
+    },
+    [chatId, close]
+  )
 
   const pause = React.useCallback(async () => {
     pausedByPersonRef.current = true
@@ -496,6 +566,7 @@ function DesktopPanelProvider({
     () => ({
       open,
       openForLogin,
+      finishLogin,
       fullscreen,
       setFullscreen,
       toggle,
@@ -546,6 +617,7 @@ function DesktopPanelProvider({
     [
       open,
       openForLogin,
+      finishLogin,
       fullscreen,
       toggle,
       close,
@@ -642,11 +714,12 @@ function ComputerBar() {
           Paste
         </Button>
       ) : null}
-      {yours && panel.control?.resumeAvailable ? (
+      {panel.control?.resumeAvailable ? (
         <Button size="sm" onClick={panel.resumeTask}>
           Resume task
         </Button>
-      ) : yours ? (
+      ) : null}
+      {yours ? (
         <Button variant="outline" size="sm" onClick={panel.handBack}>
           Hand control back
         </Button>

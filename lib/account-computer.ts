@@ -8,6 +8,7 @@ import { bots, computers } from "@/db/schema"
 import {
   COMPUTER_CONTROL_INTERRUPTED,
   computerControlView,
+  humanLeaseKey,
   isHumanLease,
   parseHumanLease,
   resumeHandoff,
@@ -420,31 +421,30 @@ export async function takeHumanComputerLease(
   userId: string,
   chatId: string,
   now = Date.now(),
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  isLive = () => true,
+  leaseId: string = randomUUID()
 ) {
+  const disconnected = () => signal?.aborted || !isLive()
   const assertConnected = () => {
-    if (signal?.aborted) throw new Error(COMPUTER_CONTROL_INTERRUPTED)
+    if (disconnected()) throw new Error(COMPUTER_CONTROL_INTERRUPTED)
   }
   assertConnected()
-  return db.transaction(async (tx) => {
+  const { current, decision, control } = await db.transaction(async (tx) => {
     const [current] = await tx
       .select({
         runKey: computers.leaseRunKey,
         chatId: computers.leaseChatId,
         botId: computers.leaseBotId,
         expiresAt: computers.leaseExpiresAt,
+        lastUsedAt: computers.lastUsedAt,
       })
       .from(computers)
       .where(eq(computers.userId, userId))
       .for("update")
     assertConnected()
     if (!current) throw new Error("Your computer has not been provisioned yet.")
-    const decision = takeControlDecision(
-      current,
-      chatId,
-      now,
-      randomUUID().replace(/-/g, "")
-    )
+    const decision = takeControlDecision(current, chatId, now, leaseId)
     const at = new Date(now)
     const expiry = leaseExpiry(now)
     await tx
@@ -460,7 +460,8 @@ export async function takeHumanComputerLease(
       .where(eq(computers.userId, userId))
     assertConnected()
     return {
-      replacedRunId: decision.replacedRunId,
+      current,
+      decision,
       control: computerControlView(
         {
           runKey: decision.runKey,
@@ -473,6 +474,29 @@ export async function takeHumanComputerLease(
       ),
     }
   })
+  // The viewer may close while the database acknowledges commit. Undo only
+  // our own write and leave any newer holder alone. The caller cannot cancel
+  // the displaced bot unless this function returns a confirmed grant.
+  if (disconnected()) {
+    if (decision.runKey !== current.runKey)
+      await db
+        .update(computers)
+        .set({
+          leaseRunKey: current.runKey,
+          leaseChatId: current.chatId,
+          leaseBotId: current.botId,
+          leaseExpiresAt: current.expiresAt,
+          lastUsedAt: current.lastUsedAt,
+        })
+        .where(
+          and(
+            eq(computers.userId, userId),
+            eq(computers.leaseRunKey, decision.runKey)
+          )
+        )
+    throw new Error(COMPUTER_CONTROL_INTERRUPTED)
+  }
+  return { replacedRunId: decision.replacedRunId, control }
 }
 
 // Extends the person's lease while a viewer is connected. An agent lease is
@@ -482,7 +506,8 @@ export async function renewHumanComputerLease(
   now = Date.now()
 ) {
   const held = await holderOf(userId)
-  if (!held?.runKey || !isHumanLease(held.runKey)) return false
+  if (!held?.runKey || !held.expiresAt || !isHumanLease(held.runKey))
+    return false
   return renewComputerLease(userId, held.runKey, now)
 }
 
@@ -505,7 +530,11 @@ export async function computerLeaseHeld(
 // One winner moves an interrupted lease to `resuming` and returns the chat,
 // the bot, and the stable message id. A lease already resuming returns the
 // same id so a retry posts the same message. Anything else returns null.
-export async function claimHumanResume(userId: string, now = Date.now()) {
+export async function claimHumanResume(
+  userId: string,
+  now = Date.now(),
+  leaseId?: string
+) {
   return db.transaction(async (tx) => {
     const [current] = await tx
       .select({
@@ -518,6 +547,8 @@ export async function claimHumanResume(userId: string, now = Date.now()) {
       .where(eq(computers.userId, userId))
       .for("update")
     if (!current?.runKey) return null
+    if (leaseId && parseHumanLease(current.runKey)?.token !== leaseId)
+      return null
     const handoff = resumeHandoff(
       {
         runKey: current.runKey,
@@ -566,18 +597,21 @@ export async function restoreHumanResume(
     if (!current) return false
     if (
       current.runKey &&
-      current.expiresAt &&
-      current.expiresAt.getTime() > now
+      (!current.expiresAt || current.expiresAt.getTime() > now)
     )
       return false
     const at = new Date(now)
     const [restored] = await tx
       .update(computers)
       .set({
-        leaseRunKey: handoff.fromKey,
+        leaseRunKey: humanLeaseKey(
+          handoff.chatId,
+          "released",
+          parseHumanLease(handoff.fromKey)?.token
+        ),
         leaseChatId: handoff.chatId,
         leaseBotId: handoff.botId,
-        leaseExpiresAt: leaseExpiry(now),
+        leaseExpiresAt: null,
         updatedAt: at,
       })
       .where(eq(computers.userId, userId))
@@ -591,17 +625,36 @@ export async function restoreHumanResume(
 // `release` from the control bar also clears an interrupted lease.
 export async function releaseHumanComputerLease(
   userId: string,
-  modes: readonly HumanLeaseMode[] = ["idle"]
+  modes: readonly HumanLeaseMode[] = ["idle"],
+  leaseId?: string,
+  stillUnwatched = () => true
 ) {
   const held = await holderOf(userId)
   const human = parseHumanLease(held?.runKey)
   if (!held?.runKey || !human || !modes.includes(human.mode)) return false
-  await releaseComputerLease(userId, held.runKey)
-  return true
+  if ((leaseId && human.token !== leaseId) || !stillUnwatched()) return false
+  if (leaseId && human.mode === "interrupted") {
+    const [released] = await db
+      .update(computers)
+      .set({
+        leaseRunKey: humanLeaseKey(human.chatId, "released", leaseId),
+        leaseExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(computers.userId, userId),
+          eq(computers.leaseRunKey, held.runKey)
+        )
+      )
+      .returning({ userId: computers.userId })
+    return !!released
+  }
+  return releaseComputerLease(userId, held.runKey)
 }
 
 export async function releaseComputerLease(userId: string, runKey: string) {
-  await db
+  const [released] = await db
     .update(computers)
     .set({
       leaseBotId: null,
@@ -611,6 +664,8 @@ export async function releaseComputerLease(userId: string, runKey: string) {
       updatedAt: new Date(),
     })
     .where(and(eq(computers.userId, userId), eq(computers.leaseRunKey, runKey)))
+    .returning({ userId: computers.userId })
+  return !!released
 }
 
 type Executor = Pick<typeof db, "update">
