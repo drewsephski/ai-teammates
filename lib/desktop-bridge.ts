@@ -65,6 +65,7 @@ export function bridgeDesktop(
     // When this returns false, key, pointer and client cut text are dropped.
     // A rejected read is treated as false. Omitted: every client byte is
     // forwarded, which is what older callers do.
+    privateViewer?: boolean
     allowInput?: () => boolean | Promise<boolean>
   }
 ) {
@@ -72,7 +73,7 @@ export function bridgeDesktop(
   const outgoing = createWebSocketStream(upstream)
   let finished = false
   if (options.allowInput) {
-    const filter = createRfbClientFilter()
+    const filter = createRfbClientFilter(!options.privateViewer)
     const allowInput = options.allowInput
     // Chunks stay in order. A slow permission read must not let a later
     // chunk pass an earlier one.

@@ -1,5 +1,6 @@
 "use server"
 
+import { PRIVATE_BUSY } from "@/lib/private-auth-policy"
 import { auth, currentUser } from "@clerk/nextjs/server"
 import type { ChatStartSessionParams } from "@trigger.dev/sdk/ai"
 import { revalidatePath } from "next/cache"
@@ -65,7 +66,7 @@ function desktopFailure(error: unknown): DesktopFailure | undefined {
     }
   if (message === COMPUTERS_BUSY_ERROR || isProviderCapacityError(error))
     return { ok: false, reason: "capacity", message: COMPUTERS_BUSY_ERROR }
-  if (message === SANDBOX_BUSY_ERROR)
+  if (message === SANDBOX_BUSY_ERROR || message === PRIVATE_BUSY)
     return { ok: false, reason: "busy", message: SANDBOX_BUSY_ERROR }
 }
 

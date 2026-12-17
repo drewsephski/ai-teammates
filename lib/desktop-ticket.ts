@@ -12,6 +12,7 @@ const payloadSchema = z.object({
   c: z.string().min(1),
   e: z.number().int(),
   n: z.string().min(16),
+  privateViewer: z.uuid().optional(),
 })
 
 // Derived from the server secret so no new variable is needed; the label
@@ -27,13 +28,18 @@ const sign = (key: Buffer, body: string) =>
   createHmac("sha256", key).update(body).digest("base64url")
 
 export function createDesktopTicket(
-  { userId, chatId }: { userId: string; chatId: string },
+  {
+    userId,
+    chatId,
+    privateViewer,
+  }: { userId: string; chatId: string; privateViewer?: string },
   secret: string,
   now = Date.now()
 ) {
   const body = Buffer.from(
     JSON.stringify({
       u: userId,
+      privateViewer,
       c: chatId,
       e: now + DESKTOP_TICKET_TTL_MS,
       n: randomBytes(16).toString("base64url"),
@@ -86,5 +92,10 @@ export function verifyDesktopTicket(
   const { u: userId, c, e: expiresAt, n: nonce } = payload.data
   if (c !== chatId || expiresAt <= now) return null
   if (!guard.claim(nonce, expiresAt, now)) return null
-  return { userId }
+  return {
+    userId,
+    ...(payload.data.privateViewer && {
+      privateViewer: payload.data.privateViewer,
+    }),
+  }
 }

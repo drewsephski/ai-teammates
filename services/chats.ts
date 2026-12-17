@@ -1,3 +1,5 @@
+import { PRIVATE_BUSY } from "@/lib/private-auth-policy"
+import { isPrivateComputer } from "@/lib/private-auth-store"
 import * as Sentry from "@sentry/nextjs"
 import {
   ApiError as TriggerApiError,
@@ -285,6 +287,7 @@ export async function setComputerControl(
   } = {}
 ) {
   await ownedChat(userId, chatId)
+  if (await isPrivateComputer(userId)) throw new Error(PRIVATE_BUSY)
   const { action: chosen } = computerControlActionSchema.parse({ action })
   if (chosen === "take") {
     const taken = await takeHumanComputerLease(
@@ -367,6 +370,7 @@ export async function getDesktopUrl(caller: Caller, chatId: string) {
   // Any chat of the person's shows the account's one computer
   const chat = await ownedChat(caller.userId, chatId)
 
+  if (await isPrivateComputer(chat.userId)) throw new Error(PRIVATE_BUSY)
   // Showing the desktop starts the sandbox
   const usage = await getUsage(chat.userId)
   if (!usage || usage.remaining.sandbox <= 0) {

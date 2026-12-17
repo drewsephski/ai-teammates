@@ -65,7 +65,7 @@ test("only named controls on screen get refs, in reading order", () => {
     'heading "Plans"',
     '[e1] link "Home"',
     'link "Footer" (off screen)',
-    '[e2] entry "Email" = "sam@example.com" (focused, required)',
+    '[e2] entry "Email" (focused, required)',
     'text "Pick a plan"',
   ])
 })

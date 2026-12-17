@@ -365,3 +365,21 @@ test("viewer session errors are typed so the gateway can say why it closed", asy
     ComputerSessionEndedError
   )
 })
+
+test("a queued tool denied by the private hold cannot wake a paused computer", async () => {
+  const { lifecycle, calls, configure } = setup()
+  configure({ state: "paused" })
+  await assert.rejects(
+    lifecycle.run(
+      "computer",
+      async () => assert.fail("provider reached"),
+      undefined,
+      true,
+      async () => {
+        throw Error("private")
+      }
+    ),
+    /private/
+  )
+  assert.deepEqual(calls, [])
+})

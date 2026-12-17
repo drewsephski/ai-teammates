@@ -6,6 +6,7 @@
 //
 // It publishes the template to the E2B team that E2B_API_KEY belongs to.
 // Computers made earlier keep their template until they're reset.
+import { readFileSync } from "node:fs"
 import { E2B } from "@e2b/desktop"
 
 import {
@@ -16,6 +17,10 @@ import {
   SHELL_USER,
 } from "@/lib/computer-shell"
 
+const privateBrowserSetup = readFileSync(
+  new URL("./prepare-private-browser.sh", import.meta.url),
+  "utf8"
+)
 const client = new E2B()
 
 // Firefox builds its accessibility tree only when it starts with
@@ -54,7 +59,15 @@ const template = client
   .fromTemplate("desktop")
   .setUser("root")
   // The screen reader (AT-SPI through GObject) and the shell user's firewall
-  .aptInstall(["at-spi2-core", "gir1.2-atspi-2.0", "python3-gi", "nftables"])
+  .aptInstall([
+    "at-spi2-core",
+    "gir1.2-atspi-2.0",
+    "python3-gi",
+    "nftables",
+    "xsel",
+    "wmctrl",
+    "websockify",
+  ])
   .runCmd([
     // Bots' shell commands and file tools run as this user. Its home is
     // readable by the desktop, so the browser can upload what bots make.
@@ -75,6 +88,7 @@ const template = client
   // after these steps and resets them
   .runCmd(firefoxWrapper)
   .runCmd(firefoxPrefs)
+  .runCmd(privateBrowserSetup)
   .setUser(DESKTOP_USER)
   .setWorkdir(DESKTOP_HOME)
 

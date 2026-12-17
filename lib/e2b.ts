@@ -31,6 +31,27 @@ import { shellQuote } from "@/lib/computer-shell"
 import { withSandboxLock, tryWithSandboxLock } from "@/lib/sandbox-lock"
 import { getUsage } from "@/lib/usage"
 
+import {
+  cleanDisplay,
+  openSiteSettings,
+  originCommand,
+  prepareDisplay,
+  privatePreflight,
+  privateStream,
+  stopViewers,
+} from "./private-browser"
+import {
+  PRIVATE_STALE,
+  PRIVATE_FAILED,
+  PRIVATE_UNAVAILABLE,
+  verifiedHost,
+} from "./private-auth-policy"
+import {
+  assertOrdinaryComputer,
+  changePrivateAuth,
+  privateComputer,
+} from "./private-auth-store"
+
 const APP = "ai-teammates"
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
@@ -141,7 +162,32 @@ const lifecycle = createSandboxLifecycle({
   allowance: computerAllowance,
 })
 
-export const withComputer = lifecycle.run
+export function withComputer<T>(
+  id: string,
+  operation: (sandbox: Sandbox) => Promise<T>,
+  leaseMs?: number,
+  resume = true
+) {
+  return lifecycle.run(id, operation, leaseMs, resume, () =>
+    assertOrdinaryComputer(id)
+  )
+}
+
+// Only for the fixed private operations. Never pass model-supplied commands.
+export function withPrivateDesktop<T>(
+  userId: string,
+  id: string,
+  operation: (sandbox: Sandbox) => Promise<T>,
+  resume = true
+) {
+  return lifecycle.run(id, operation, undefined, resume, async () => {
+    if ((await privateComputer(userId))?.id !== id)
+      throw new Error(PRIVATE_STALE)
+    const allowance = await computerAllowance(id)
+    if (!allowance || allowance.seconds <= 0)
+      throw new Error("Usage limit reached")
+  })
+}
 export const getComputerInfo = lifecycle.getInfo
 export const renewComputerDesktop = lifecycle.renewDesktop
 export const pauseComputer = lifecycle.pause
@@ -330,7 +376,17 @@ export async function getDesktopConnection(id: string) {
     // `x11vnc -bg -display … -forever -wait 50 -shared -rfbport …`
     // with no -noclipboard, so client cut text is accepted. Don't rebuild
     // the template for clipboard, and never log the text.
-    if (running.exitCode !== 0) await sandbox.stream.start()
+    if (running.exitCode !== 0) {
+      const proxy = await runSandboxCommand(
+        sandbox,
+        "netstat -tln | grep -q ':6080 '"
+      )
+      if (proxy.exitCode === 0)
+        await sandbox.commands.run(
+          'x11vnc -bg -display "$DISPLAY" -forever -wait 50 -shared -rfbport 5900 -nopw >/dev/null 2>&1'
+        )
+      else await sandbox.stream.start()
+    }
     return {
       url: `wss://${sandbox.getHost(6080)}/websockify`,
       token: sandbox.trafficAccessToken,
@@ -488,4 +544,79 @@ function isMissingCwd(error: unknown) {
       /invalid_argument/.test(error.message)) &&
     /cwd .* does not exist/.test(error.message)
   )
+}
+
+// Only these fixed operations are available during sign-in. In particular,
+// the privileged site probe never runs the general screen reader.
+export function privateOperations(sandbox: Sandbox) {
+  async function run(command: string) {
+    try {
+      return (await sandbox.commands.run(command, { timeoutMs: 15000 })).stdout
+    } catch {
+      throw new Error(PRIVATE_FAILED)
+    }
+  }
+  return {
+    async check() {
+      if (!(await computerShell(sandbox)).isolated)
+        throw new Error(PRIVATE_UNAVAILABLE)
+      try {
+        await run(privatePreflight)
+      } catch {
+        throw new Error(PRIVATE_UNAVAILABLE)
+      }
+    },
+    async prepare() {
+      await run(prepareDisplay)
+    },
+    async cleanup() {
+      await run(cleanDisplay)
+    },
+    async settings() {
+      await run(openSiteSettings)
+    },
+    async site() {
+      const result = (await run(originCommand)).trim()
+      return { hostname: verifiedHost(result), settings: result === "settings" }
+    },
+  }
+}
+
+export async function privateViewerConnection<T>(
+  userId: string,
+  id: string,
+  chatId: string,
+  viewer: string,
+  attach: (
+    connection: Awaited<ReturnType<typeof getDesktopConnection>>
+  ) => Promise<T>
+) {
+  return withPrivateDesktop(userId, id, async (sandbox) => {
+    const current = await privateComputer(userId)
+    const auth = current?.auth
+    if (
+      !auth ||
+      current.id !== id ||
+      auth.viewerChatId !== chatId ||
+      auth.viewer !== viewer ||
+      auth.claimed ||
+      !sandbox.trafficAccessToken
+    )
+      throw new Error(PRIVATE_STALE)
+    await changePrivateAuth(userId, id, auth, { ...auth, claimed: true })
+    try {
+      await sandbox.commands.run(stopViewers + privateStream, {
+        timeoutMs: 15000,
+      })
+      // Keep the operation lock through the socket handshake. No pending
+      // upgrade can attach to the next viewer's X server.
+      return await attach({
+        url: `wss://${sandbox.getHost(5902)}/websockify`,
+        token: sandbox.trafficAccessToken,
+        startedAt: (await sandbox.getInfo()).startedAt,
+      })
+    } catch {
+      throw new Error(PRIVATE_FAILED)
+    }
+  })
 }

@@ -319,6 +319,8 @@ export const computers = pgTable("computers", {
   // human:<chatId>:idle / human:<chatId>:interrupted. No separate column.
   leaseRunKey: text(),
   leaseExpiresAt: timestamp({ withTimezone: true }),
+  // Independent of the expiring lease and of chat / bot deletion.
+  privateAuth: jsonb().$type<import("@/lib/private-auth-policy").PrivateAuth>(),
   // Last lease taken or renewed; free-plan computers idle 30 days are deleted
   lastUsedAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

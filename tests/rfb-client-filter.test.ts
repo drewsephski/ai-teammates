@@ -129,3 +129,14 @@ test("server bytes are not this filter's job", () => {
   // does not invent a server parser that would hide cut text from the client.
   assert.equal(clientCutText("hi")[0], 6)
 })
+
+test("private sessions drop fragmented clipboard messages even while typing", () => {
+  assert.deepEqual(
+    feed(
+      createRfbClientFilter(false),
+      concat(handshake, cut, bytes(key, pointer)),
+      true
+    ),
+    concat(handshake, bytes(key, pointer))
+  )
+})

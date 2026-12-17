@@ -1,6 +1,8 @@
 import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import { createClerkClient } from "@clerk/backend"
+import { once } from "node:events"
+import { privateComputer } from "@/lib/private-auth-store"
 import { and, eq } from "drizzle-orm"
 import { WebSocket, WebSocketServer } from "ws"
 
@@ -25,6 +27,7 @@ import {
 import {
   getComputerInfo,
   getDesktopConnection,
+  privateViewerConnection,
   meterSandbox,
   renewComputerDesktop,
 } from "@/lib/e2b"
@@ -61,7 +64,7 @@ async function desktopUser(
       process.env.CLERK_SECRET_KEY ?? "",
       usedTickets
     )
-    return holder ? { userId: holder.userId } : null
+    return holder
   }
   const session = await clerk.authenticateRequest(
     new Request(url, { headers: credentials.headers }),
@@ -69,7 +72,7 @@ async function desktopUser(
   )
   const auth = session.toAuth()
   if (!auth?.userId) return null
-  return { userId: auth.userId }
+  return { userId: auth.userId, privateViewer: undefined }
 }
 
 export async function upgradeDesktop(
@@ -108,14 +111,33 @@ export async function upgradeDesktop(
     const sandboxId = await ensureAccountComputer(auth.userId)
     // Looking at the computer is use: it restarts the free plan's 30-day clock
     await touchComputer(auth.userId).catch(() => {})
-    const connection = await getDesktopConnection(sandboxId)
-    if (socket.destroyed) return
-    // Neither the provider API key nor the private ingress token crosses to UI.
-    const upstream = new WebSocket(connection.url, {
-      headers: { "e2b-traffic-access-token": connection.token },
-      handshakeTimeout: 15_000,
-      maxPayload: 16 * 1024 * 1024,
-    })
+    const privateViewer = auth.privateViewer
+    async function connect(
+      connection: Awaited<ReturnType<typeof getDesktopConnection>>
+    ) {
+      const upstream = new WebSocket(connection.url, {
+        headers: { "e2b-traffic-access-token": connection.token },
+        handshakeTimeout: 15_000,
+        maxPayload: 16 * 1024 * 1024,
+      })
+      upstream.on("error", () => upstream.terminate())
+      await once(upstream, "open")
+      return { connection, upstream }
+    }
+    const { connection, upstream } = privateViewer
+      ? await privateViewerConnection(
+          userId,
+          sandboxId,
+          chatId,
+          privateViewer,
+          connect
+        )
+      : await connect(await getDesktopConnection(sandboxId))
+    if (socket.destroyed || upstream.readyState !== WebSocket.OPEN) {
+      upstream.terminate()
+      socket.destroy()
+      return
+    }
     let client: WebSocket | undefined
     let bridge: ReturnType<typeof bridgeDesktop> | undefined
     // Before the viewer is attached there is nothing to explain; afterwards
@@ -131,79 +153,83 @@ export async function upgradeDesktop(
       if (!client) reject(502)
       cleanup()
     })
-    upstream.once("open", () => {
-      if (socket.destroyed) return cleanup()
-      sockets.handleUpgrade(request, socket, head, (viewer) => {
-        client = viewer
-        openViewers.set(userId, (openViewers.get(userId) ?? 0) + 1)
-        // Fail closed until the lease is known, and again whenever a read
-        // fails. An allow is not cached: the next chunk reads the lease.
-        const input = createDesktopInputGate(() =>
-          readComputerControl(userId).then((control) => control.owner !== "bot")
-        )
-        bridge = bridgeDesktop(viewer, upstream, {
-          // The provider ended the stream: its timeout paused the computer,
-          // most likely because the allowance ran out. Meter, then say which.
-          onUpstreamClosed: async () => {
-            await meterSandbox(sandboxId)
-            const left = await getUsage(auth.userId)
-            const info = await getComputerInfo(sandboxId).catch(() => null)
-            return classifyDesktopTermination({
-              remainingSeconds: left?.remaining.sandbox,
-              session:
-                info &&
-                info.state === "running" &&
-                info.startedAt.getTime() === connection.startedAt.getTime()
-                  ? "running"
-                  : "ended",
-            })
-          },
-          allowInput: () => input.allowed(),
-        })
-        let timer: ReturnType<typeof setTimeout> | undefined
-        let closed = false
-        let last: number | null = usage.remaining.sandbox
-        const schedule = (remainingSeconds: number | null) => {
-          if (closed) return
-          // Often enough to stay inside a short idle timeout, which is what
-          // keeps a small allowance from draining
-          timer = setTimeout(beat, desktopHeartbeatMs(remainingSeconds))
+
+    sockets.handleUpgrade(request, socket, head, (viewer) => {
+      client = viewer
+      openViewers.set(userId, (openViewers.get(userId) ?? 0) + 1)
+      // Fail closed until the lease is known, and again whenever a read
+      // fails. An allow is not cached: the next chunk reads the lease.
+      const input = createDesktopInputGate(async () => {
+        const current = await privateComputer(userId)
+        if (current?.id !== sandboxId) return false
+        return privateViewer
+          ? current.auth?.viewer === privateViewer && current.auth.claimed
+          : !current.auth && (await readComputerControl(userId)).owner !== "bot"
+      })
+      bridge = bridgeDesktop(viewer, upstream, {
+        // The provider ended the stream: its timeout paused the computer,
+        // most likely because the allowance ran out. Meter, then say which.
+        onUpstreamClosed: async () => {
+          await meterSandbox(sandboxId)
+          const left = await getUsage(auth.userId)
+          const info = await getComputerInfo(sandboxId).catch(() => null)
+          return classifyDesktopTermination({
+            remainingSeconds: left?.remaining.sandbox,
+            session:
+              info &&
+              info.state === "running" &&
+              info.startedAt.getTime() === connection.startedAt.getTime()
+                ? "running"
+                : "ended",
+          })
+        },
+        privateViewer: !!privateViewer,
+        allowInput: () => input.allowed(),
+      })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let closed = false
+      let last: number | null = usage.remaining.sandbox
+      const schedule = (remainingSeconds: number | null) => {
+        if (closed) return
+        // Often enough to stay inside a short idle timeout, which is what
+        // keeps a small allowance from draining
+        timer = setTimeout(beat, desktopHeartbeatMs(remainingSeconds))
+      }
+      async function beat() {
+        try {
+          // A person who is watching keeps their lease. An agent lease is
+          // renewed only by that turn.
+          await renewHumanComputerLease(userId).catch(() => {})
+          // Meters, rechecks the allowance and renews only a still-running
+          // session; a manual/session-limit pause or a spent allowance
+          // disconnects the viewer and requires an explicit Resume.
+          // null: a running tool held the computer, so nothing was read
+          last =
+            (await renewComputerDesktop(sandboxId, connection.startedAt)) ??
+            last
+          schedule(last)
+        } catch (error) {
+          cleanup(classifyDesktopTermination({ error }))
         }
-        async function beat() {
-          try {
-            // A person who is watching keeps their lease. An agent lease is
-            // renewed only by that turn.
-            await renewHumanComputerLease(userId).catch(() => {})
-            // Meters, rechecks the allowance and renews only a still-running
-            // session; a manual/session-limit pause or a spent allowance
-            // disconnects the viewer and requires an explicit Resume.
-            // null: a running tool held the computer, so nothing was read
-            last =
-              (await renewComputerDesktop(sandboxId, connection.startedAt)) ??
-              last
-            schedule(last)
-          } catch (error) {
-            cleanup(classifyDesktopTermination({ error }))
-          }
+      }
+      schedule(usage.remaining.sandbox)
+      let viewerLeft = false
+      viewer.once("close", () => {
+        closed = true
+        clearTimeout(timer)
+        if (viewerLeft) return
+        viewerLeft = true
+        const left = (openViewers.get(userId) ?? 1) - 1
+        if (left > 0) {
+          openViewers.set(userId, left)
+          return
         }
-        schedule(usage.remaining.sandbox)
-        let viewerLeft = false
-        viewer.once("close", () => {
-          closed = true
-          clearTimeout(timer)
-          if (viewerLeft) return
-          viewerLeft = true
-          const left = (openViewers.get(userId) ?? 1) - 1
-          if (left > 0) {
-            openViewers.set(userId, left)
-            return
-          }
-          openViewers.delete(userId)
-          // The last screen on this process left. An agent lease stays with
-          // its turn. An interrupted task stays too, so Resume still finds it
-          // after a blip; only an idle human lease is cleared.
+        openViewers.delete(userId)
+        // The last screen on this process left. An agent lease stays with
+        // its turn. An interrupted task stays too, so Resume still finds it
+        // after a blip; only an idle human lease is cleared.
+        if (!privateViewer)
           void releaseHumanComputerLease(userId).catch(() => {})
-        })
       })
     })
   } catch (error) {

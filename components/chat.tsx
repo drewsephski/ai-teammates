@@ -471,7 +471,8 @@ function ChatMessages({
   function answerQuestion(
     questionId: string,
     answer: string,
-    mentions: BotMention[] = []
+    mentions: BotMention[] = [],
+    askingBotId?: string
   ) {
     if (!checkPlan("bots")) return false
     setCompletion(undefined)
@@ -479,7 +480,9 @@ function ChatMessages({
     const metadata = {
       questionId,
       mentions,
-      ...(responder && { botId: responder.id }),
+      ...(askingBotId
+        ? { botId: askingBotId }
+        : responder && { botId: responder.id }),
     }
     sendMessage({ text: answer, metadata }, { metadata })
   }
@@ -503,6 +506,16 @@ function ChatMessages({
     setCompletion(undefined)
     setSetupStopped(false)
     if (pendingQuestion?.type === "tool-askUser") {
+      if (
+        pendingQuestion.state === "output-available" &&
+        pendingQuestion.output.computerLogin
+      ) {
+        toast.add({
+          type: "error",
+          title: "Use the sign-in card. Keep passwords and codes out of chat.",
+        })
+        return false
+      }
       return answerQuestion(pendingQuestion.toolCallId, message.text, mentions)
     }
     // A message instead of the key closes its card; the bot reads it and moves on
@@ -598,7 +611,6 @@ function ChatMessages({
                           pendingQuestion.toolCallId === part.toolCallId
                         }
                         busy={busy}
-                        onOpenComputer={desktop?.openForLogin}
                         chatId={chatId}
                         botName={author?.name}
                         assistantCount={
@@ -634,7 +646,14 @@ function ChatMessages({
                         }
                         onAnswer={(answer) => {
                           if (part.output.computerLogin) desktop?.close()
-                          return answerQuestion(part.toolCallId, answer)
+                          return answerQuestion(
+                            part.toolCallId,
+                            answer,
+                            [],
+                            part.output.computerLogin
+                              ? message.metadata?.botId
+                              : undefined
+                          )
                         }}
                         onDismiss={() =>
                           answerQuestion(

@@ -1,3 +1,4 @@
+import { publicPage, screenText } from "./private-auth-policy"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import type { Sandbox } from "@e2b/desktop"
@@ -286,8 +287,8 @@ export function createSandboxTools(
     return {
       status: "read" as const,
       app: read.app,
-      window: read.window,
-      url: read.url,
+      window: screenText(read.window),
+      url: publicPage(read.url),
       elements: snapshot.count,
       text: modelText(snapshot.text, await secretEnv()),
     }
@@ -786,7 +787,7 @@ export function createSandboxTools(
               : undefined
             if (page?.status === "read" && opened.status !== "opening")
               return {
-                url,
+                url: publicPage(url),
                 status: opened.status,
                 restarted: opened.restarted,
                 app: page.app,
@@ -796,10 +797,10 @@ export function createSandboxTools(
                 text: page.text,
               }
             return {
-              url,
+              url: publicPage(url),
               status: "opening" as const,
               restarted: opened.restarted,
-              message: `The browser hasn't shown ${url} yet${opened.restarted ? ", even after restarting it" : ""}. Wait a few seconds, then call readScreen; if there's still no page, call viewScreen to see what the desktop shows.`,
+              message: `The browser hasn't shown ${publicPage(url)} yet${opened.restarted ? ", even after restarting it" : ""}. Wait a few seconds, then call readScreen; if there's still no page, call viewScreen to see what the desktop shows.`,
             }
           },
           undefined,

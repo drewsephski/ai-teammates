@@ -38,7 +38,8 @@ import {
   sandboxTemplateName,
 } from "@/lib/e2b"
 import { withSandboxLock } from "@/lib/sandbox-lock"
-import { LOW_ALLOWANCE_SECONDS } from "@/lib/sandbox-policy"
+import { isPrivateComputer } from "@/lib/private-auth-store"
+import { LOW_ALLOWANCE_SECONDS, SANDBOX_BUSY_ERROR } from "@/lib/sandbox-policy"
 import { getUsage } from "@/lib/usage"
 
 // Every person has one computer, shared by all their bots. Importable from
@@ -86,6 +87,7 @@ async function ensureRow(userId: string) {
           leaseChatId: sql<null>`null`.as("lease_chat_id"),
           leaseRunKey: sql<null>`null`.as("lease_run_key"),
           leaseExpiresAt: sql<null>`null`.as("lease_expires_at"),
+          privateAuth: sql<null>`null`.as("private_auth"),
           lastUsedAt: sql<null>`null`.as("last_used_at"),
           createdAt: sql<Date>`now()`.as("created_at"),
           updatedAt: sql<Date>`now()`.as("updated_at"),
@@ -133,6 +135,7 @@ export async function ensureAccountComputer(
     await ensureRow(userId)
     const existing = await accountComputerId(userId)
     if (existing) {
+      if (await isPrivateComputer(userId)) return existing
       if (!provider.template) return existing
       const legacy = await provider
         .template(existing)
@@ -272,6 +275,7 @@ async function holderOf(userId: string) {
     .select({
       botId: computers.leaseBotId,
       chatId: computers.leaseChatId,
+      privateAuth: computers.privateAuth,
       name: bots.name,
       expiresAt: computers.leaseExpiresAt,
       runKey: computers.leaseRunKey,
@@ -320,6 +324,7 @@ export async function acquireComputerLease(
       .where(
         and(
           eq(computers.userId, userId),
+          isNull(computers.privateAuth),
           or(
             isNull(computers.leaseRunKey),
             eq(computers.leaseRunKey, holder.runKey),
@@ -331,6 +336,8 @@ export async function acquireComputerLease(
       .returning({ userId: computers.userId })
     if (taken) return { ok: true }
     const heldNow = await holderOf(userId)
+    if (heldNow?.privateAuth)
+      return { ok: false, heldBy: { botId: "", name: "you" } }
     // The person has the computer. Don't wait out their lease.
     if (
       heldNow?.runKey &&
@@ -369,7 +376,13 @@ export async function renewComputerLease(
       lastUsedAt: at,
       updatedAt: at,
     })
-    .where(and(eq(computers.userId, userId), eq(computers.leaseRunKey, runKey)))
+    .where(
+      and(
+        eq(computers.userId, userId),
+        isNull(computers.privateAuth),
+        eq(computers.leaseRunKey, runKey)
+      )
+    )
     .returning({ userId: computers.userId })
   return !!renewed
 }
@@ -429,6 +442,7 @@ export async function takeHumanComputerLease(
   return db.transaction(async (tx) => {
     const [current] = await tx
       .select({
+        privateAuth: computers.privateAuth,
         runKey: computers.leaseRunKey,
         chatId: computers.leaseChatId,
         botId: computers.leaseBotId,
@@ -439,6 +453,7 @@ export async function takeHumanComputerLease(
       .for("update")
     assertConnected()
     if (!current) throw new Error("Your computer has not been provisioned yet.")
+    if (current.privateAuth) throw new Error(SANDBOX_BUSY_ERROR)
     const decision = takeControlDecision(
       current,
       chatId,
@@ -495,6 +510,7 @@ export async function computerLeaseHeld(
 ) {
   const held = await holderOf(userId)
   return (
+    !held?.privateAuth &&
     !!held?.runKey &&
     held.runKey === runKey &&
     !!held.expiresAt &&
@@ -557,13 +573,14 @@ export async function restoreHumanResume(
   return db.transaction(async (tx) => {
     const [current] = await tx
       .select({
+        privateAuth: computers.privateAuth,
         runKey: computers.leaseRunKey,
         expiresAt: computers.leaseExpiresAt,
       })
       .from(computers)
       .where(eq(computers.userId, userId))
       .for("update")
-    if (!current) return false
+    if (!current || current.privateAuth) return false
     if (
       current.runKey &&
       current.expiresAt &&
@@ -677,6 +694,7 @@ export async function resetAccountComputer(
         .update(computers)
         .set({
           sandboxId: id,
+          privateAuth: null,
           leaseBotId: null,
           leaseChatId: null,
           leaseRunKey: null,
@@ -915,6 +933,7 @@ export async function expireAccountComputer(
       .update(computers)
       .set({
         sandboxId: null,
+        privateAuth: null,
         leaseBotId: null,
         leaseChatId: null,
         leaseRunKey: null,

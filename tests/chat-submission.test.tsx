@@ -250,3 +250,30 @@ test("question disables choices while parent acceptance is pending", async () =>
   await act(async () => pending.resolve(false))
   assert.equal(choice.disabled, false)
 })
+
+test("a website challenge has no free-text answer or unguarded completion", () => {
+  const view = render(
+    <ChatQuestion
+      part={{
+        ...question,
+        output: {
+          ...question.output,
+          computerLogin: {
+            hostname: "identity.example.test",
+            service: "Example",
+          },
+        },
+      }}
+      active
+      busy={false}
+      chatId="fixture"
+      onAnswer={() => assert.fail()}
+      onDismiss={() => assert.fail()}
+    />
+  )
+  assert.ok(view.getByText("identity.example.test"))
+  assert.ok(view.getByRole("button", { name: "Sign in" }))
+  assert.ok(view.getByRole("button", { name: "Cancel" }))
+  assert.equal(view.queryByRole("textbox"), null)
+  assert.equal(view.queryByRole("button", { name: "Continue in Krafty" }), null)
+})

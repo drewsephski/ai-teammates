@@ -4,7 +4,8 @@ import { useRef, useState } from "react"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AppConnectionCardView } from "@/components/chat-app-connection"
-import { ComputerLoginCard } from "@/components/chat-computer-login"
+import { PrivateSignIn } from "@/components/private-sign-in"
+import { computerLoginCopy } from "@/components/chat-computer-login"
 import {
   Questionnaire,
   QuestionnaireChoice,
@@ -26,7 +27,6 @@ export function ChatQuestion({
   busy,
   onAnswer,
   onDismiss,
-  onOpenComputer,
   chatId,
   botId,
   botName,
@@ -38,7 +38,6 @@ export function ChatQuestion({
   busy: boolean
   onAnswer: (answer: string) => void | boolean | Promise<void | boolean>
   onDismiss: () => void | boolean | Promise<void | boolean>
-  onOpenComputer?: () => Promise<void>
   chatId?: string
   /** The bot that asked, from the message metadata. */
   botId?: string
@@ -52,15 +51,38 @@ export function ChatQuestion({
   // The app whose card started a connection, when there is one card per app
   const [activeToolkit, setActiveToolkit] = useState<string>()
   if (!active || part.state !== "output-available") return null
-  if (part.output.computerLogin && onOpenComputer)
+  if (part.output.computerLogin && chatId) {
+    const login = part.output.computerLogin
+    const copy = computerLoginCopy(login)
     return (
-      <ComputerLoginCard
-        login={part.output.computerLogin}
-        busy={busy}
-        onAnswer={onAnswer}
-        onOpen={onOpenComputer}
-      />
+      <div className="max-w-sm space-y-3 rounded-xl bg-muted/60 p-4">
+        <div>
+          {login.brand && <p className="font-medium">{login.brand}</p>}
+          <p className="text-sm font-medium break-all">{login.hostname}</p>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Use the website directly. Your bots can reuse its session until you
+          sign out or it expires. Keep codes out of chat.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <PrivateSignIn
+            chatId={chatId}
+            questionId={part.toolCallId}
+            disabled={busy}
+            hostname={login.hostname}
+            label={
+              !login.reason || login.reason === "sign-in"
+                ? "Sign in"
+                : "Open website"
+            }
+            onDone={(done) =>
+              void onAnswer(done ? copy.done.answer : copy.cancel.answer)
+            }
+          />
+        </div>
+      </div>
     )
+  }
   if (part.output.appConnection) {
     const connections = part.output.appConnections ?? [
       part.output.appConnection,

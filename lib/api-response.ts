@@ -1,4 +1,10 @@
 import { COMPUTER_CONTROL_INTERRUPTED } from "@/lib/computer-control-policy"
+import {
+  PRIVATE_BUSY,
+  PRIVATE_FAILED,
+  PRIVATE_STALE,
+  PRIVATE_UNAVAILABLE,
+} from "./private-auth-policy"
 import { AppleAccountBusyError } from "@/lib/apple-account-policy"
 import { EMAIL_CHANGED_ERROR } from "@/lib/email-draft"
 import { FEEDBACK_RATE_LIMIT_ERROR } from "@/lib/feedback"
@@ -102,6 +108,9 @@ export function apiErrorResponse(error: unknown): {
     return fail(429, "rate_limited", message)
   // E2B's rate limit, quota or concurrent-sandbox cap: wait a few minutes.
   // `upstream` is an existing code that apps already show as a retryable failure.
+  if ([PRIVATE_BUSY, PRIVATE_STALE, PRIVATE_UNAVAILABLE].includes(message))
+    return fail(409, "conflict", message)
+  if (message === PRIVATE_FAILED) return fail(503, "upstream", message)
   if (message === COMPUTERS_BUSY_ERROR) return fail(503, "upstream", message)
   if (/ not found$/i.test(message)) return fail(404, "not_found", message)
   if (

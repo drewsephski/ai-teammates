@@ -1,3 +1,9 @@
+import {
+  PRIVATE_BUSY,
+  PRIVATE_FAILED,
+  PRIVATE_STALE,
+  PRIVATE_UNAVAILABLE,
+} from "../lib/private-auth-policy"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { z } from "zod"
@@ -613,4 +619,10 @@ test("computer capacity and allowance messages map to retryable, calm responses"
     // Already reported where it happened; not a server fault to page on
     assert.equal(response.expected, true)
   }
+})
+
+test("private sign-in conflicts and cleanup failures are actionable", () => {
+  for (const message of [PRIVATE_BUSY, PRIVATE_STALE, PRIVATE_UNAVAILABLE])
+    assert.equal(apiErrorResponse(new Error(message)).status, 409)
+  assert.equal(apiErrorResponse(new Error(PRIVATE_FAILED)).status, 503)
 })

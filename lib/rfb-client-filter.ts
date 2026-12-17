@@ -89,7 +89,12 @@ function messageLength(
   return "drop"
 }
 
-function next(buf: Uint8Array, phase: Phase, allowInput: boolean): Step | null {
+function next(
+  buf: Uint8Array,
+  phase: Phase,
+  allowInput: boolean,
+  clipboard: boolean
+): Step | null {
   if (phase === "version") {
     if (buf.length < 12) return null
     const head = new TextDecoder("latin1").decode(buf.subarray(0, 12))
@@ -126,7 +131,8 @@ function next(buf: Uint8Array, phase: Phase, allowInput: boolean): Step | null {
   }
   const type = buf[0]!
   let drop = !allowInput && isInput(type)
-  if (type === 6 && length - 8 > CLIPBOARD_TEXT_MAX_BYTES) drop = true
+  if (type === 6 && (!clipboard || length - 8 > CLIPBOARD_TEXT_MAX_BYTES))
+    drop = true
   return {
     consumed: length,
     forward: drop ? undefined : copy(buf, 0, length),
@@ -135,7 +141,7 @@ function next(buf: Uint8Array, phase: Phase, allowInput: boolean): Step | null {
 }
 
 // `allowInput` is read when a whole client message is complete.
-export function createRfbClientFilter() {
+export function createRfbClientFilter(clipboard = true) {
   let phase: Phase = "version"
   let pending = new Uint8Array(0)
   let skip = 0
@@ -154,7 +160,7 @@ export function createRfbClientFilter() {
       const parts: Uint8Array[] = []
       while (pending.length && skip === 0) {
         if (phase === "drop") break
-        const step = next(pending, phase, allowInput)
+        const step = next(pending, phase, allowInput, clipboard)
         if (!step) break
         if (step.forward?.length) parts.push(step.forward)
         pending = pending.subarray(step.consumed)

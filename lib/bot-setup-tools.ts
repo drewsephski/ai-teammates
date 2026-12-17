@@ -83,8 +83,24 @@ export const botQuestionSchema = z
     (question) => !(question.appConnection && question.appConnections),
     "Use appConnection for one app or appConnections for several, not both."
   )
+// Labels only for exact hosts. No third-party icon requests and no branding
+// picked by the model or by a page title.
+const websiteBrands = new Map([
+  ["accounts.google.com", "Google"],
+  ["login.microsoftonline.com", "Microsoft"],
+  ["login.live.com", "Microsoft"],
+  ["github.com", "GitHub"],
+  ["appleid.apple.com", "Apple"],
+  ["idmsa.apple.com", "Apple"],
+  ["fantasy.espn.com", "ESPN Fantasy"],
+  ["www.espn.com", "ESPN"],
+  ["www.linkedin.com", "LinkedIn"],
+])
 export const botQuestionOutputSchema = z.object({
   ...questionFields,
+  computerLogin: computerLoginSchema
+    .extend({ brand: z.string().max(80).optional() })
+    .optional(),
   // The first card, which installed apps without multi-card support show
   appConnection: appConnectionCardSchema.optional(),
   // Every card, only when there is more than one
@@ -166,7 +182,7 @@ function names(cards: AppConnectionCard[]) {
 export function createBotSetupTools(
   save: (profile: BotProfile) => Promise<BotProfile>,
   options: {
-    prepareComputerLogin?: () => Promise<void>
+    prepareComputerLogin?: () => Promise<void | string>
     // Checks the catalog: the app exists, is connectable and isn't connected.
     // Returns the catalog's name and logo, and whether the plan allows it.
     prepareAppConnection?: (
@@ -209,16 +225,26 @@ export function createBotSetupTools(
         if (!parsed.computerLogin) return parsed
         if (!options.prepareComputerLogin)
           throw new Error("Computer sign-in is unavailable in this chat.")
-        await options.prepareComputerLogin()
-        // Keep the existing question/options contract usable by installed apps.
+        const hostname = await options.prepareComputerLogin()
+        const brand = hostname ? websiteBrands.get(hostname) : undefined
+        const computerLogin = hostname
+          ? {
+              ...parsed.computerLogin,
+              hostname,
+              service:
+                brand ?? (hostname.length <= 80 ? hostname : "the website"),
+              ...(brand && { brand }),
+            }
+          : parsed.computerLogin
         return {
           ...parsed,
-          ...computerLoginQuestion(parsed.computerLogin),
+          computerLogin,
+          ...computerLoginQuestion(computerLogin),
         }
       },
       toModelOutput: ({ output }) => ({
         type: "text" as const,
-        value: `Question displayed: ${output.question}\nChoices: ${output.options.join("; ")}\nWait for the person's next chat message. No answer has been supplied by this tool.${output.computerLogin ? " Stop computer actions now. After they report signing in, call viewScreen to verify access, then continue the original task without another permission question. A cancellation means stop this sign-in workflow." : ""}${output.appConnection ? ` ${output.appConnections ? `Cards to connect ${names(output.appConnections)} are showing, one per app, so the person can connect the one they use` : `A card to ${output.appConnection.reconnect ? "reconnect" : "connect"} ${output.appConnection.name} is showing`}${output.appConnection.reconnect ? " because its earlier connection expired" : ""}${output.appConnection.state === "planLimit" ? ", in its plan-limit state: the free plan's app slots are taken, so they need to disconnect one of their apps first" : ""}. Stop now. When they connect ${output.appConnections ? "one" : "it"} you'll get a message saying ${output.appConnections ? "which" : "so"}: then discover its tools with searchAppTools and continue the original task without asking again. ${options.computerAvailable === false ? "If they choose the computer, explain in one sentence that the computer isn't available on their plan yet, and offer to continue another way." : "If they choose the computer, do the task on the computer's browser."} 'Not now' means stop this part of the task.` : ""}`,
+        value: `Question displayed: ${output.question}\nChoices: ${output.options.join("; ")}\nWait for the person's next chat message. No answer has been supplied by this tool.${output.computerLogin ? " Stop computer actions now. After they report signing in, reopen the original task page with openOnScreen if Firefox closed, then call viewScreen to verify access, then continue the original task without another permission question. A cancellation means stop this sign-in workflow." : ""}${output.appConnection ? ` ${output.appConnections ? `Cards to connect ${names(output.appConnections)} are showing, one per app, so the person can connect the one they use` : `A card to ${output.appConnection.reconnect ? "reconnect" : "connect"} ${output.appConnection.name} is showing`}${output.appConnection.reconnect ? " because its earlier connection expired" : ""}${output.appConnection.state === "planLimit" ? ", in its plan-limit state: the free plan's app slots are taken, so they need to disconnect one of their apps first" : ""}. Stop now. When they connect ${output.appConnections ? "one" : "it"} you'll get a message saying ${output.appConnections ? "which" : "so"}: then discover its tools with searchAppTools and continue the original task without asking again. ${options.computerAvailable === false ? "If they choose the computer, explain in one sentence that the computer isn't available on their plan yet, and offer to continue another way." : "If they choose the computer, do the task on the computer's browser."} 'Not now' means stop this part of the task.` : ""}`,
       }),
     }),
     configureBot: tool({

@@ -5,6 +5,7 @@
 // Clicks on an element still go through the gesture guard at the element's
 // screen position (lib/sandbox-tools.ts): the tree is page content, so a role
 // or name never decides whether a step may run.
+import { publicPage, screenText } from "./private-auth-policy"
 import { z } from "zod"
 
 import { shellQuote } from "@/lib/computer-shell"
@@ -143,9 +144,7 @@ def walk(acc, depth, in_page=False):
         flags.append("disabled")
     if flags:
         entry["s"] = flags
-    # A password field's characters are never read out
-    if role in ("entry", "spin button", "combo box"):
-        entry["v"] = clean(own_text(acc, interfaces), MAX_NAME)
+    # Verification codes are often ordinary entry controls. Never extract values.
     if interactive and "Component" in interfaces:
         try:
             box = Atspi.Component.get_extents(acc, Atspi.CoordType.SCREEN)
@@ -283,7 +282,7 @@ export function parseScreenRead(stdout: string): ScreenRead {
 }
 
 function quoted(text: string) {
-  return JSON.stringify(text)
+  return JSON.stringify(screenText(text))
 }
 
 // Where on screen an element can be clicked: the middle of its visible part,
@@ -314,10 +313,6 @@ export function buildScreenSnapshot(
   let previous = ""
   for (const element of read.elements) {
     const states = element.s?.length ? ` (${element.s.join(", ")})` : ""
-    const value =
-      element.v !== undefined && element.v !== element.n
-        ? ` = ${quoted(element.v)}`
-        : ""
     let line: string
     if (element.i) {
       const box =
@@ -337,11 +332,16 @@ export function buildScreenSnapshot(
       const center = box && visibleCenter(box, screen)
       if (center && box) {
         const ref = `e${refs.size + 1}`
-        refs.set(ref, { ref, role: element.r, name: element.n, ...box })
-        line = `[${ref}] ${element.r} ${quoted(element.n)}${value}${states}`
+        refs.set(ref, {
+          ref,
+          role: element.r,
+          name: screenText(element.n),
+          ...box,
+        })
+        line = `[${ref}] ${element.r} ${quoted(element.n)}${states}`
       } else
         // Scrolled out of view: listed so the bot knows to scroll to it
-        line = `${element.r} ${quoted(element.n)}${value}${states} (off screen)`
+        line = `${element.r} ${quoted(element.n)}${states} (off screen)`
     } else {
       line =
         element.r === "heading"
@@ -355,7 +355,7 @@ export function buildScreenSnapshot(
   }
   const header = [
     `Window: ${read.app || "unknown app"} — ${quoted(read.window)}`,
-    read.url ? `URL: ${read.url}` : undefined,
+    publicPage(read.url) ? `URL: ${publicPage(read.url)}` : undefined,
     `Screen: ${screen.width}x${screen.height}. Refs belong to this reading only; read again after the screen changes. Controls marked off screen have no ref: scroll to them, then read again.`,
   ].filter(Boolean)
   const footer = read.truncated

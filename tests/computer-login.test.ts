@@ -143,3 +143,20 @@ test("a failed computer check cannot publish a sign-in card", async () => {
   const normal = { question: "Which league?", options: ["Work", "Friends"] }
   assert.deepEqual(await tools.askUser.execute!(normal, call), normal)
 })
+
+test("the observed browser host replaces model branding and redirects never inherit it", async () => {
+  for (const [hostname, brand] of [
+    ["accounts.google.com", "Google"],
+    ["accounts.google.com.example.test", undefined],
+  ] as const) {
+    const tools = createBotSetupTools(async (profile) => profile, {
+      prepareComputerLogin: async () => hostname,
+    })
+    const output = botQuestionOutputSchema.parse(
+      await tools.askUser.execute!(input, call)
+    )
+    assert.equal(output.computerLogin?.hostname, hostname)
+    assert.equal(output.computerLogin?.brand, brand)
+    assert.doesNotMatch(output.question, /ESPN/)
+  }
+})

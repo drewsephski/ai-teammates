@@ -114,7 +114,7 @@ import {
 } from "@/lib/computer-approval-tools"
 import { checkComputerGesture } from "@/lib/computer-guard"
 import type { Sandbox } from "@e2b/desktop"
-import { withComputer } from "@/lib/e2b"
+import { privateOperations, withComputer } from "@/lib/e2b"
 import {
   computerTimeUsedUpMessage,
   FREE_COMPUTER_CALLS_PER_TURN,
@@ -808,6 +808,14 @@ export const chatAgent = chat
               throw new Error(
                 `${computer.heldBy} is using the computer right now. Try the sign-in again once it's free.`
               )
+            const { hostname: host } = await withComputer(computer, (sandbox) =>
+              privateOperations(sandbox).site()
+            )
+            if (!host)
+              throw new Error(
+                "Open the HTTPS website in Firefox before requesting sign-in."
+              )
+            return host
           },
           ...(process.env.COMPOSIO_API_KEY && {
             prepareAppConnection: (app) => prepareAppConnection(userId, app),

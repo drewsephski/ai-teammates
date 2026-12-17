@@ -98,11 +98,13 @@ export function createSandboxLifecycle(deps: Dependencies) {
     id: string,
     operation: (sandbox: Sandbox) => Promise<T>,
     leaseMs = IDLE_TIMEOUT_MS,
-    resume = true
+    resume = true,
+    authorize?: () => Promise<void>
   ) {
     if (!Number.isFinite(leaseMs) || leaseMs <= 0 || leaseMs > SESSION_LIMIT_MS)
       throw new Error("Invalid computer lease")
     return deps.lock(id, async () => {
+      await authorize?.()
       let info = await getInfo(id)
       const sampledAt = Date.now()
       await deps.meter(info)
