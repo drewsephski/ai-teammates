@@ -179,7 +179,7 @@ function DesktopPanelProvider({
   const attemptRef = React.useRef(0)
   const toggleRequestRef = React.useRef(0)
   // One automatic reconnect per 4410, then the person uses Reconnect.
-  // An explicit pause also closes with 4410 and must not resume the computer.
+  // A manual pause has its own close code and does not reconnect.
   const endedRetryRef = React.useRef(false)
   const pausedByPersonRef = React.useRef(false)
   const connectRef = React.useRef<(() => Promise<void>) | null>(null)
@@ -355,6 +355,10 @@ function DesktopPanelProvider({
             setNotice(null)
             setStatus("exhausted")
             refreshTime()
+          } else if (kind === "paused") {
+            setNotice(null)
+            setAvailability("paused")
+            setStatus("paused")
           } else if (
             sessionCloseRetry(
               closeCode,
@@ -471,6 +475,8 @@ function DesktopPanelProvider({
           viewerId: handoff.viewerId,
         })
         if (!result.ok) throw new Error(result.message)
+        if (result.control.owner === "you")
+          throw new Error("Computer control is still held")
         if (loginHandoff.current === handoff) loginHandoff.current = null
         return true
       } catch {

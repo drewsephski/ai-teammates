@@ -39,7 +39,7 @@ import {
   sandboxTemplateName,
 } from "@/lib/e2b"
 import { withSandboxLock } from "@/lib/sandbox-lock"
-import { LOW_ALLOWANCE_SECONDS } from "@/lib/sandbox-policy"
+import { LOW_ALLOWANCE_SECONDS, SANDBOX_BUSY_ERROR } from "@/lib/sandbox-policy"
 import { getUsage } from "@/lib/usage"
 
 // Every person has one computer, shared by all their bots. Importable from
@@ -423,7 +423,7 @@ export async function takeHumanComputerLease(
   now = Date.now(),
   signal?: AbortSignal,
   isLive = () => true,
-  leaseId: string = randomUUID()
+  leaseId?: string
 ) {
   const disconnected = () => signal?.aborted || !isLive()
   const assertConnected = () => {
@@ -444,7 +444,15 @@ export async function takeHumanComputerLease(
       .for("update")
     assertConnected()
     if (!current) throw new Error("Your computer has not been provisioned yet.")
-    const decision = takeControlDecision(current, chatId, now, leaseId)
+    if (leaseId && parseHumanLease(current.runKey)?.mode === "resuming")
+      throw new Error(SANDBOX_BUSY_ERROR)
+    const decision = takeControlDecision(
+      current,
+      chatId,
+      now,
+      leaseId ?? randomUUID(),
+      leaseId !== undefined
+    )
     const at = new Date(now)
     const expiry = leaseExpiry(now)
     await tx

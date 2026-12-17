@@ -17,6 +17,54 @@ const processState = globalThis as typeof globalThis & {
 }
 const viewers = (processState[registryKey] ??= new Map())
 
+const streamsKey = Symbol.for("krafty.desktop-streams")
+const streamState = globalThis as typeof globalThis & {
+  [streamsKey]?: {
+    closeOnPause: Map<string, Set<() => void>>
+    pendingPauses: Map<string, Promise<void>>
+  }
+}
+const { closeOnPause, pendingPauses } = (streamState[streamsKey] ??= {
+  closeOnPause: new Map(),
+  pendingPauses: new Map(),
+})
+
+// Include older clients that authenticate without a viewer ID. The API
+// handler and gateway share this registry in the custom server.
+export function registerDesktopStream(userId: string, close: () => void) {
+  const streams = closeOnPause.get(userId) ?? new Set()
+  closeOnPause.set(userId, streams)
+  streams.add(close)
+  return () => {
+    streams.delete(close)
+    if (streams.size === 0 && closeOnPause.get(userId) === streams)
+      closeOnPause.delete(userId)
+  }
+}
+
+export function pendingDesktopPause(userId: string) {
+  return pendingPauses.get(userId)
+}
+
+export async function pauseDesktopStreams(
+  userId: string,
+  pause: () => Promise<void>
+) {
+  const existing = pendingDesktopPause(userId)
+  if (existing) return existing
+  const pending = Promise.resolve()
+    .then(pause)
+    .then(() => {
+      for (const close of closeOnPause.get(userId) ?? []) close()
+    })
+  pendingPauses.set(userId, pending)
+  try {
+    await pending
+  } finally {
+    pendingPauses.delete(userId)
+  }
+}
+
 export function registerDesktopViewer(id: string, viewer: Viewer) {
   viewers.set(id, viewer)
   return () => {

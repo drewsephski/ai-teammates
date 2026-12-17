@@ -266,7 +266,7 @@ Push for a computer approval uses the existing `approval` category and `data.app
 `GET /api/v1/usage` is unchanged in shape. The free plan's `limits.sandbox` is `300` seconds, one-time, like the free AI allowance. App copy that says the free plan has no computer must change.
 
 - Desktop routes work on the free plan while seconds remain, in any owned chat. With none left they return 429 `usage_limit` ("Your free computer time is used up. …").
-- The desktop socket may close with code `4429` (reason `usage_limit`): the time ran out while viewing. Code `4410` (`session_ended`): the session was paused, rotated or replaced; fetch a new ticket to reconnect.
+- The desktop socket may close with `4429` (`usage_limit`) when time runs out, or `4410` (`session_ended`) when a session ends or rotates. A manual pause closes every account viewer with `4411` (`computer_paused`). Wait for an explicit Resume before opening another stream.
 - E2B capacity errors return 503 `upstream` "Computers are busy right now. Try again in a few minutes."
 - A free computer unused for 30 days is deleted with its files.
 

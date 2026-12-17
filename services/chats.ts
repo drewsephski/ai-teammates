@@ -45,9 +45,12 @@ import {
 import {
   endDesktopViewerControl,
   liveDesktopViewer,
+  pauseDesktopStreams,
+  pendingDesktopPause,
 } from "@/lib/desktop-viewer-registry"
 import { getComputerInfo } from "@/lib/e2b"
 import { SandboxMissingError } from "@/lib/sandbox-lifecycle"
+import { SANDBOX_BUSY_ERROR } from "@/lib/sandbox-policy"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
 import { sidebarOrderSchema } from "@/lib/sidebar-order"
 import { getUsage } from "@/lib/usage"
@@ -392,6 +395,7 @@ export async function loadTranscript(userId: string, chatId: string) {
 export async function getDesktopUrl(caller: Caller, chatId: string) {
   // Any chat of the person's shows the account's one computer
   const chat = await ownedChat(caller.userId, chatId)
+  if (pendingDesktopPause(chat.userId)) throw new Error(SANDBOX_BUSY_ERROR)
 
   // Showing the desktop starts the sandbox
   const usage = await getUsage(chat.userId)
@@ -439,7 +443,7 @@ export async function resetDesktop(caller: Caller, chatId: string) {
 // Pauses the computer for every bot of the account
 export async function pauseDesktop(userId: string, chatId: string) {
   await ownedChat(userId, chatId)
-  await pauseAccountComputer(userId)
+  await pauseDesktopStreams(userId, () => pauseAccountComputer(userId))
 }
 
 // A client retry with the same requestId returns the chat already made

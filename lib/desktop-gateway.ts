@@ -20,6 +20,8 @@ import {
 } from "@/lib/desktop-ticket"
 import {
   confirmDesktopViewer,
+  pendingDesktopPause,
+  registerDesktopStream,
   registerDesktopViewer,
 } from "@/lib/desktop-viewer-registry"
 import { db } from "@/db"
@@ -116,6 +118,7 @@ export async function upgradeDesktop(
     // Free and paid alike: the viewer needs computer time left
     if (!usage || usage.remaining.sandbox <= 0) return reject(403)
     const sandboxId = await ensureAccountComputer(auth.userId)
+    if (pendingDesktopPause(userId)) return reject(409)
     // Looking at the computer is use: it restarts the free plan's 30-day clock
     await touchComputer(auth.userId).catch(() => {})
     const connection = await getDesktopConnection(sandboxId)
@@ -145,6 +148,7 @@ export async function upgradeDesktop(
       if (socket.destroyed) return cleanup()
       sockets.handleUpgrade(request, socket, head, (viewer) => {
         client = viewer
+        if (pendingDesktopPause(userId)) return cleanup(DESKTOP_CLOSE.paused)
         const unregister = auth.viewerId
           ? registerDesktopViewer(auth.viewerId, {
               userId,
@@ -168,9 +172,11 @@ export async function upgradeDesktop(
           // The provider ended the stream: its timeout paused the computer,
           // most likely because the allowance ran out. Meter, then say which.
           onUpstreamClosed: async () => {
+            if (pendingDesktopPause(userId)) return DESKTOP_CLOSE.paused
             await meterSandbox(sandboxId)
             const left = await getUsage(auth.userId)
             const info = await getComputerInfo(sandboxId).catch(() => null)
+            if (pendingDesktopPause(userId)) return DESKTOP_CLOSE.paused
             return classifyDesktopTermination({
               remainingSeconds: left?.remaining.sandbox,
               session:
@@ -183,6 +189,9 @@ export async function upgradeDesktop(
           },
           allowInput: () => input.allowed(),
         })
+        const unregisterStream = registerDesktopStream(userId, () =>
+          cleanup(DESKTOP_CLOSE.paused)
+        )
         let timer: ReturnType<typeof setTimeout> | undefined
         let closed = false
         let last: number | null = usage.remaining.sandbox
@@ -206,7 +215,11 @@ export async function upgradeDesktop(
               last
             schedule(last)
           } catch (error) {
-            cleanup(classifyDesktopTermination({ error }))
+            cleanup(
+              pendingDesktopPause(userId)
+                ? DESKTOP_CLOSE.paused
+                : classifyDesktopTermination({ error })
+            )
           }
         }
         schedule(usage.remaining.sandbox)
@@ -214,6 +227,7 @@ export async function upgradeDesktop(
         viewer.once("close", () => {
           closed = true
           clearTimeout(timer)
+          unregisterStream()
           if (viewerLeft) return
           viewerLeft = true
           const left = (openViewers.get(userId) ?? 1) - 1

@@ -150,8 +150,9 @@ export function clientInputAllowed(
 }
 
 // Replacing a live agent lease keeps that chat and marks it interrupted, so
-// Resume task can find the work after a reload. A live human lease stays as
-// it is: control is shared by the account's screens, not pinned to one.
+// Resume task can find the work after a reload. Ordinary viewers share the
+// existing human lease. Sign-in rotates its token so its matching handback
+// is valid even if the grant response is lost.
 export function takeControlDecision(
   current: {
     runKey: string | null
@@ -161,8 +162,8 @@ export function takeControlDecision(
   },
   viewerChatId: string,
   now: number,
-  // New leases only. An existing human lease keeps its token.
-  token?: string
+  token?: string,
+  signIn = false
 ): {
   runKey: string
   chatId: string
@@ -181,9 +182,15 @@ export function takeControlDecision(
     }
   }
   if (active && current.runKey && isHumanLease(current.runKey)) {
+    const chatId = current.chatId ?? human?.chatId ?? viewerChatId
     return {
-      runKey: current.runKey,
-      chatId: current.chatId ?? human?.chatId ?? viewerChatId,
+      runKey:
+        signIn &&
+        human &&
+        (human.mode === "idle" || human.mode === "interrupted")
+          ? humanLeaseKey(chatId, human.mode, token)
+          : current.runKey,
+      chatId,
       botId: current.botId ?? null,
       replacedRunId: null,
     }
