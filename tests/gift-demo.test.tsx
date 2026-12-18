@@ -23,6 +23,8 @@ Object.assign(globalThis, {
     setTimeout(() => callback(performance.now()), 16),
   cancelAnimationFrame: clearTimeout,
 })
+const { androidDownloadPath, iosAppStoreUrl } =
+  await import("../lib/app-download")
 const { default: GiftDemoPage } = await import("../app/gift/demo/page")
 
 afterEach(cleanup)
@@ -39,7 +41,17 @@ test("the public gift can be unwrapped repeatedly without sign-in or redemption"
     )
     assert.ok(view.getByText(/nothing to claim/))
     assert.equal(view.getAllByRole("button").length, 1)
-    assert.equal(view.getByRole("link").getAttribute("href"), "/")
+    for (const [name, target] of [
+      [/iPhone/, iosAppStoreUrl],
+      [/Android/, androidDownloadPath],
+      [/Explore Krafty/, "/"],
+    ] as const) {
+      assert.equal(
+        view.getByRole("link", { name }).getAttribute("href"),
+        target
+      )
+    }
+    assert.equal(view.getAllByRole("link").length, 3)
     assert.equal(view.container.querySelector("form"), null)
     fireEvent.click(replay)
     await view.findByRole(
