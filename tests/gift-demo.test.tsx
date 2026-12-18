@@ -1,0 +1,170 @@
+import "./helpers/dom"
+import "./helpers/css.mjs"
+import assert from "node:assert/strict"
+import { afterEach, test } from "node:test"
+import { cleanup, fireEvent, render } from "@testing-library/react"
+
+Object.assign(window, {
+  matchMedia: () => ({
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {},
+  }),
+})
+Object.assign(globalThis, {
+  SVGElement: window.SVGElement,
+  self: window,
+  IntersectionObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+  requestAnimationFrame: (callback: FrameRequestCallback) =>
+    setTimeout(() => callback(performance.now()), 16),
+  cancelAnimationFrame: clearTimeout,
+})
+const { androidDownloadPath, iosAppStoreUrl } =
+  await import("../lib/app-download")
+const { default: GiftDemoPage } = await import("../app/gift/demo/page")
+
+afterEach(cleanup)
+
+test("the public gift can be unwrapped repeatedly without sign-in or redemption", async () => {
+  const view = render(<GiftDemoPage />)
+  for (let i = 0; i < 2; i++) {
+    assert.ok(view.getByText(/Gift demo/))
+    fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
+    const replay = await view.findByRole(
+      "button",
+      { name: "Wrap it back up" },
+      { timeout: 5000 }
+    )
+    assert.ok(view.getByText(/nothing to claim/))
+    assert.equal(view.getAllByRole("button").length, 1)
+    for (const [name, target] of [
+      [/iPhone/, iosAppStoreUrl],
+      [/Android/, androidDownloadPath],
+      [/Explore Krafty/, "/"],
+    ] as const) {
+      assert.equal(
+        view.getByRole("link", { name }).getAttribute("href"),
+        target
+      )
+    }
+    assert.equal(view.getAllByRole("link").length, 3)
+    assert.equal(view.container.querySelector("form"), null)
+    fireEvent.click(replay)
+    await view.findByRole(
+      "heading",
+      { name: "A gift for you" },
+      { timeout: 5000 }
+    )
+  }
+})
+
+const { GiftContent } = await import("../components/gift/gift-content")
+const props = {
+  token: "gift_abcdefghijklmnop",
+  preview: {
+    state: "available" as const,
+    recipientName: "Riley",
+    senderName: "Sam",
+    message: "Enjoy your new team!",
+    months: 6,
+    computerHours: 50,
+    bots: [{ name: "Ari", job: "Researcher", avatar: "blob:cloud:4" }],
+    emailHint: "r••••@example.com",
+    endsAt: null,
+    ended: false,
+  },
+  account: null,
+  device: "ios" as const,
+}
+test("unwrapping a real gift keeps its details and sends both auth links back to the opened gift", () => {
+  const view = render(<GiftContent {...props} opened={false} />)
+  assert.ok(view.getByRole("heading", { name: "A gift for Riley" }))
+  assert.equal(view.queryByRole("link"), null)
+  fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
+  assert.ok(view.getByText(props.preview.message))
+  assert.ok(view.getByText("Krafty Pro for 6 months"))
+  assert.ok(view.getByText("Ari, Researcher"))
+  assert.ok(view.getByText(/r••••@example.com/))
+  assert.equal(view.queryByRole("button"), null)
+  const back = encodeURIComponent(`/gift/${props.token}?opened=1`)
+  assert.deepEqual(
+    view.getAllByRole("link").map((link) => link.getAttribute("href")),
+    [`/sign-up?redirect_url=${back}`, `/sign-in?redirect_url=${back}`]
+  )
+  view.unmount()
+})
+
+test("a signed-in recipient must explicitly claim, even after returning from sign-in", async () => {
+  for (const opened of [true, false]) {
+    let claims = 0
+    const account = {
+      email: "riley@example.com",
+      switchAccount: <button type="button">Use a different account</button>,
+      claim: async () => {
+        claims++
+        return claims === 1
+          ? { ok: false as const, error: "Try again" }
+          : {
+              ok: true as const,
+              endsAt: new Date("2027-06-01"),
+              chatId: "first",
+            }
+      },
+    }
+    const view = render(
+      <GiftContent {...props} opened={opened} account={account} />
+    )
+    if (!opened)
+      fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
+    assert.equal(view.queryByRole("button", { name: "Unwrap your gift" }), null)
+    assert.equal(claims, 0)
+    assert.ok(view.getByText("Claiming as riley@example.com."))
+    const claimButton = view.getByRole("button", { name: "Claim your gift" })
+    fireEvent.click(claimButton)
+    assert.equal((await view.findByRole("alert")).textContent, "Try again")
+    assert.equal(claims, 1)
+    fireEvent.click(claimButton)
+    await view.findByText("It’s yours, Riley.")
+    assert.equal(claims, 2)
+    assert.equal(
+      view
+        .getByRole("link", { name: /Continue on the web/ })
+        .getAttribute("href"),
+      "/chats/first"
+    )
+    view.unmount()
+  }
+})
+
+test("a claimed gift skips unwrapping and offers both app downloads", () => {
+  const claimed = render(
+    <GiftContent
+      {...props}
+      opened={false}
+      preview={{
+        ...props.preview,
+        state: "yours",
+        endsAt: new Date("2027-06-01"),
+      }}
+      account={{
+        email: "riley@example.com",
+        switchAccount: null,
+        claim: async () => assert.fail("must not claim again"),
+      }}
+    />
+  )
+  assert.ok(claimed.getByText("It’s yours, Riley."))
+  assert.equal(claimed.queryByRole("button"), null)
+  assert.equal(
+    claimed
+      .getByRole("link", { name: /Continue on the web/ })
+      .getAttribute("href"),
+    "/workspace"
+  )
+  assert.ok(claimed.getByRole("link", { name: /Android/ }))
+  assert.ok(claimed.getByRole("link", { name: /iPhone/ }))
+})
