@@ -7,6 +7,7 @@ import {
   botInsertSchema,
   giftCreateSchema,
   gifts,
+  routines,
   type Gift,
   type GiftCreateInput,
 } from "@/db/schema"
@@ -26,12 +27,20 @@ import {
   giftBotInstructions,
   giftEndsAt,
   giftMessages,
+  giftRoutineChoiceSchema,
   giftStatus,
   isGiftActive,
   maskEmail,
+  type GiftRoutine,
+  type GiftRoutineChoice,
   type GiftStarterBot,
   type GiftStatus,
 } from "@/lib/gift-policy"
+import {
+  describeSchedule,
+  nextRunAt,
+  ROUTINE_LIMITS,
+} from "@/lib/routine-policy"
 import { teamOperationId } from "@/lib/team-policy"
 import { planLimits } from "@/lib/billing-policy"
 import { insertTeammate } from "@/lib/teammates"
@@ -81,6 +90,7 @@ export async function createGift(
         data.recipientName
       ),
       avatar: role?.avatar ?? createBotAvatar(),
+      ...(bot.routine && { routine: bot.routine }),
       ...(role?.brief && { brief: role.brief }),
     }
   })
@@ -165,7 +175,15 @@ export type GiftPreview =
       message: string
       months: number
       computerHours: number
-      bots: { name: string; job: string; avatar: string }[]
+      bots: {
+        name: string
+        job: string
+        avatar: string
+        routine?: Pick<GiftRoutine, "title" | "schedule"> & {
+          weeks?: number
+          description?: string
+        }
+      }[]
       // Masked, so the holder knows which account to use
       emailHint: string | null
       endsAt: Date | null
@@ -192,10 +210,24 @@ export async function previewGift(
     message: gift.message,
     months: gift.months,
     computerHours: gift.sandboxAllowance / 3600,
-    bots: gift.starterBots.map(({ name, job, avatar }) => ({
+    bots: gift.starterBots.map(({ name, job, avatar, routine }) => ({
       name,
       job,
       avatar,
+      ...(routine && {
+        routine: {
+          title: routine.title,
+          schedule: {
+            kind: routine.schedule.kind,
+            time: routine.schedule.time,
+            days: routine.schedule.days,
+          },
+          ...(routine.schedule.series && {
+            weeks: routine.schedule.series.questions.length,
+            description: describeSchedule(routine.schedule, "UTC"),
+          }),
+        },
+      }),
     })),
     emailHint: gift.recipientEmail ? maskEmail(gift.recipientEmail) : null,
     endsAt: yours ? gift.endsAt : null,
@@ -208,6 +240,7 @@ export type ClaimGiftResult =
   | { ok: false; error: string }
 
 type ClaimDeps = Secret & {
+  routineChoice?: GiftRoutineChoice
   // The account's verified email addresses, read only for locked gifts
   verifiedEmails: () => Promise<string[]>
   // Runs the bots' first greetings after the response (Next's after())
@@ -269,6 +302,26 @@ export async function claimGift(
       .limit(1)
     if (running) return { error: giftMessages.hasGift }
 
+    const choice = giftRoutineChoiceSchema.safeParse(deps.routineChoice).data
+    if (!choice && current.starterBots.some((bot) => bot.routine))
+      return { error: giftMessages.routineChoice }
+    // A late claim joins the next date. Once a series ends, its bot and
+    // the rest of the gift are still claimable without an expired schedule.
+    const upcoming = current.starterBots.map(({ routine }) =>
+      routine && choice
+        ? nextRunAt(routine.schedule, choice.timezone, at)
+        : null
+    )
+    const routineCount = upcoming.filter(Boolean).length
+    if (routineCount) {
+      const [size] = await tx
+        .select({ value: count() })
+        .from(routines)
+        .where(eq(routines.userId, userId))
+      if (size.value + routineCount > ROUTINE_LIMITS.paid)
+        return { error: giftMessages.routineCapacity }
+    }
+
     if (current.starterBots.length) {
       const [size] = await tx
         .select({ value: count() })
@@ -294,7 +347,34 @@ export async function claimGift(
         { botId: `bot_${id}`, chatId },
         true
       )
-      starters.push({ bot, chatId, brief: starter.brief })
+      // The normal createRoutine path checks a committed plan and bot. Here
+      // both are new, so write under the same claim lock and capacity check.
+      const routine = upcoming[index] ? starter.routine : undefined
+      if (routine && choice) {
+        const { timezone, enabled } = choice
+        await tx.insert(routines).values({
+          ...routine,
+          id: teamOperationId(userId, "gift-routine", id),
+          userId,
+          botId: bot.id,
+          chatId,
+          timezone,
+          enabled,
+          nextRunAt: enabled ? upcoming[index] : null,
+        })
+      }
+      starters.push({
+        bot,
+        chatId,
+        brief:
+          routine && choice
+            ? {
+                title: routine.title,
+                schedule: describeSchedule(routine.schedule, choice.timezone),
+                enabled: choice.enabled,
+              }
+            : starter.brief,
+      })
     }
     return { endsAt, starters }
   })

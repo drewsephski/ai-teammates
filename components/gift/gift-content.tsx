@@ -6,6 +6,8 @@ import { AppDownloadQr } from "@/components/app-download-qr"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import landing from "@/components/landing/bot/bot-landing.module.css"
 import { iosAppStoreUrl, type MobilePlatform } from "@/lib/app-download"
+import type { GiftRoutineChoice } from "@/lib/gift-policy"
+import { describeSchedule } from "@/lib/routine-policy"
 import type { GiftPreview, ClaimGiftResult } from "@/services/gifts"
 import { GiftDownloads } from "./gift-downloads"
 import { Characters, GiftLetter, focusHeading, GiftStage } from "./gift-stage"
@@ -13,7 +15,7 @@ import styles from "./gift.module.css"
 
 type GiftAccount = {
   email: string | null
-  claim: () => Promise<ClaimGiftResult>
+  claim: (choice?: GiftRoutineChoice) => Promise<ClaimGiftResult>
   switchAccount: ReactNode
 }
 
@@ -131,12 +133,23 @@ function Revealed({
   const [error, setError] = useState("")
   const months = `${gift.months} ${gift.months === 1 ? "month" : "months"}`
 
-  async function claim() {
+  const routines = gift.bots.flatMap((bot) =>
+    bot.routine ? [bot.routine] : []
+  )
+  const hasRoutines = routines.length > 0
+  async function claim(enabled: boolean) {
     if (!account || pending) return
     setPending(true)
     setError("")
     try {
-      const result = await account.claim()
+      const result = await account.claim(
+        hasRoutines
+          ? {
+              enabled,
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            }
+          : undefined
+      )
       if (result.ok)
         onClaimed({ endsAt: new Date(result.endsAt), chatId: result.chatId })
       else setError(result.error)
@@ -182,6 +195,21 @@ function Revealed({
             </span>
           </li>
         )}
+        {hasRoutines && (
+          <li>
+            <strong>Scheduled in your device’s time zone</strong>
+            {routines.map(({ title, schedule, weeks, description }, index) => (
+              <span key={index}>
+                {title} · {description ?? describeSchedule(schedule, "UTC")}
+                {weeks && ` · ${weeks} questions`}
+              </span>
+            ))}
+            <span>
+              Runs use your AI allowance. You can edit or pause them in
+              Activity, even after Pro ends.
+            </span>
+          </li>
+        )}
         <li>
           <strong>No card needed</strong>
           <span>Nothing renews or charges when it ends.</span>
@@ -198,11 +226,25 @@ function Revealed({
             <button
               type="button"
               className={`${landing.button} ${styles.wide}`}
-              onClick={claim}
+              onClick={() => claim(true)}
               disabled={pending}
             >
-              {pending ? "Claiming your gift…" : "Claim your gift"}
+              {pending
+                ? "Claiming your gift…"
+                : hasRoutines
+                  ? "Claim & start routines"
+                  : "Claim your gift"}
             </button>
+            {hasRoutines && (
+              <button
+                type="button"
+                className={`${landing.secondaryButton} ${styles.wide}`}
+                onClick={() => claim(false)}
+                disabled={pending}
+              >
+                Claim with routines paused
+              </button>
+            )}
             {account.email && (
               <p className={styles.fine}>Claiming as {account.email}.</p>
             )}

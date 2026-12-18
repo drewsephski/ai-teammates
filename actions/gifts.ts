@@ -6,13 +6,15 @@ import { after } from "next/server"
 import { revalidatePath } from "next/cache"
 
 import type { GiftCreateInput } from "@/db/schema"
+import type { GiftRoutineChoice } from "@/lib/gift-policy"
 import { giftCookie, giftRequestToken } from "@/lib/gift-links"
 import { isAdminUser } from "@/lib/admin-policy"
 import * as service from "@/services/gifts"
 
 // The claim is web-only on purpose; see services/gifts.ts
 export async function claimGift(
-  token: string
+  token: string,
+  routineChoice?: GiftRoutineChoice
 ): Promise<service.ClaimGiftResult> {
   const { isAuthenticated, userId } = await auth()
   if (!isAuthenticated) throw new Error("Unauthorized")
@@ -21,6 +23,7 @@ export async function claimGift(
     (await cookies()).get(giftCookie)?.value
   )
   const result = await service.claimGift(userId, signed, {
+    routineChoice,
     verifiedEmails: async () =>
       ((await currentUser())?.emailAddresses ?? [])
         .filter((email) => email.verification?.status === "verified")

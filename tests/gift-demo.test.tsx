@@ -168,3 +168,47 @@ test("a claimed gift skips unwrapping and offers both app downloads", () => {
   assert.ok(claimed.getByRole("link", { name: /Android/ }))
   assert.ok(claimed.getByRole("link", { name: /iPhone/ }))
 })
+
+test("a gift shows the schedule before either explicit start or paused claim", async () => {
+  for (const enabled of [true, false]) {
+    const calls: unknown[] = []
+    const view = render(
+      <GiftContent
+        {...props}
+        opened
+        preview={{
+          ...props.preview,
+          bots: [
+            {
+              ...props.preview.bots[0],
+              routine: {
+                title: "Fishing forecast",
+                schedule: { kind: "daily", days: [5], time: "17:30" },
+              },
+            },
+          ],
+        }}
+        account={{
+          email: null,
+          switchAccount: null,
+          claim: async (choice) => {
+            calls.push(choice)
+            return { ok: true, endsAt: new Date("2027-06-01"), chatId: "first" }
+          },
+        }}
+      />
+    )
+    assert.ok(view.getByText("Fishing forecast · Fri at 5:30pm"))
+    assert.deepEqual(calls, [])
+    fireEvent.click(
+      view.getByRole("button", {
+        name: enabled ? "Claim & start routines" : "Claim with routines paused",
+      })
+    )
+    await view.findByText("It’s yours, Riley.")
+    assert.deepEqual(calls, [
+      { enabled, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    ])
+    view.unmount()
+  }
+})

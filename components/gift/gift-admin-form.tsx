@@ -3,13 +3,13 @@
 import { useState, type FormEvent, type ReactNode } from "react"
 import { PlusIcon, XIcon } from "lucide-react"
 
-import { createGift } from "@/actions/gifts"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
-import { giftCreateSchema } from "@/db/schema"
+import { giftCreateSchema, type GiftCreateInput } from "@/db/schema"
+import { GiftRoutineFields } from "./gift-routine-fields"
 import {
   giftDefaults,
   GIFT_MAX_AI_DOLLARS,
@@ -26,14 +26,46 @@ type DraftBot = GiftBotInput & { key: number }
 
 export function GiftAdminForm({
   roles,
+  createGift,
   onCreated,
 }: {
   roles: Roles
+  createGift: (input: GiftCreateInput) => Promise<AdminGift>
   onCreated: (gift: AdminGift) => void
 }) {
   const [bots, setBots] = useState<DraftBot[]>([])
+  const [draft, setDraft] = useState<GiftCreateInput>()
+  const [formKey, setFormKey] = useState(0)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
+
+  function loadDraft(input?: GiftCreateInput) {
+    setDraft(input)
+    setBots(input?.bots.map((bot, key) => ({ ...bot, key })) ?? [])
+    // Remount the uncontrolled fields, including after importing the same file twice.
+    setFormKey((key) => key + 1)
+    setError("")
+  }
+
+  async function importDraft(file: File) {
+    setPending(true)
+    try {
+      if (file.size > 128 * 1024) throw new Error("Oversized draft")
+      const parsed = giftCreateSchema.safeParse(JSON.parse(await file.text()))
+      if (!parsed.success) return setError(parsed.error.issues[0].message)
+      if (
+        parsed.data.bots.some(
+          (bot) => bot.roleId && !roles.some((role) => role.id === bot.roleId)
+        )
+      )
+        return setError("This draft contains an unknown starting role.")
+      loadDraft(parsed.data)
+    } catch {
+      setError("Choose a valid JSON gift draft under 128 KB.")
+    } finally {
+      setPending(false)
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -49,11 +81,12 @@ export function GiftAdminForm({
       aiDollars: Number(data.get("aiDollars")),
       computerHours: Number(data.get("computerHours")),
       linkDays: Number(data.get("linkDays")),
-      bots: bots.map(({ roleId, name, job, note }) => ({
+      bots: bots.map(({ roleId, name, job, note, routine }) => ({
         roleId,
         name,
         job,
         note,
+        routine,
       })),
     })
     if (!parsed.success) {
@@ -65,8 +98,7 @@ export function GiftAdminForm({
     setPending(true)
     try {
       const gift = await createGift(parsed.data)
-      form.reset()
-      setBots([])
+      loadDraft()
       onCreated(gift)
     } catch {
       setError(
@@ -91,13 +123,31 @@ export function GiftAdminForm({
       <h2 id="create-gift-title" className="text-xl font-semibold">
         Create a gift
       </h2>
-      <form onSubmit={handleSubmit} className="mt-6">
+      <label className="mt-4 grid gap-2 text-sm font-medium">
+        Import a draft (optional)
+        <Input
+          type="file"
+          accept=".json,application/json"
+          disabled={pending}
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ""
+            if (file) void importDraft(file)
+          }}
+        />
+        <span className="text-xs font-normal text-muted-foreground">
+          A JSON file replaces the fields below. Review it before creating the
+          gift.
+        </span>
+      </label>
+      <form key={formKey} onSubmit={handleSubmit} className="mt-6">
         <fieldset disabled={pending} className="min-w-0 space-y-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <GiftField id="recipientName" label="Recipient name">
               <Input
                 id="recipientName"
                 name="recipientName"
+                defaultValue={draft?.recipientName}
                 required
                 maxLength={60}
               />
@@ -106,6 +156,7 @@ export function GiftAdminForm({
               <Input
                 id="senderName"
                 name="senderName"
+                defaultValue={draft?.senderName}
                 required
                 maxLength={60}
               />
@@ -115,6 +166,7 @@ export function GiftAdminForm({
                 <Input
                   id="recipientEmail"
                   name="recipientEmail"
+                  defaultValue={draft?.recipientEmail ?? ""}
                   type="email"
                   maxLength={254}
                   aria-describedby="recipient-email-help"
@@ -134,6 +186,7 @@ export function GiftAdminForm({
                 <Textarea
                   id="message"
                   name="message"
+                  defaultValue={draft?.message}
                   required
                   maxLength={600}
                   rows={4}
@@ -154,7 +207,7 @@ export function GiftAdminForm({
                   required
                   min={1}
                   max={GIFT_MAX_MONTHS}
-                  defaultValue={giftDefaults.months}
+                  defaultValue={draft?.months ?? giftDefaults.months}
                 />
               </GiftField>
               <GiftField id="linkDays" label="Link valid for (days)">
@@ -165,7 +218,7 @@ export function GiftAdminForm({
                   required
                   min={1}
                   max={GIFT_MAX_LINK_DAYS}
-                  defaultValue={giftDefaults.linkDays}
+                  defaultValue={draft?.linkDays ?? giftDefaults.linkDays}
                 />
               </GiftField>
               <GiftField id="aiDollars" label="Monthly AI allowance ($)">
@@ -177,7 +230,7 @@ export function GiftAdminForm({
                   min={1}
                   max={GIFT_MAX_AI_DOLLARS}
                   step={0.01}
-                  defaultValue={giftDefaults.aiDollars}
+                  defaultValue={draft?.aiDollars ?? giftDefaults.aiDollars}
                 />
               </GiftField>
               <GiftField id="computerHours" label="Monthly computer hours">
@@ -189,7 +242,9 @@ export function GiftAdminForm({
                   min={0}
                   max={GIFT_MAX_COMPUTER_HOURS}
                   step={0.25}
-                  defaultValue={giftDefaults.computerHours}
+                  defaultValue={
+                    draft?.computerHours ?? giftDefaults.computerHours
+                  }
                 />
               </GiftField>
             </div>
@@ -303,6 +358,10 @@ export function GiftAdminForm({
                     }
                   />
                 </GiftField>
+                <GiftRoutineFields
+                  routine={bot.routine}
+                  onChange={(routine) => editBot(bot.key, { routine })}
+                />
               </fieldset>
             ))}
           </div>

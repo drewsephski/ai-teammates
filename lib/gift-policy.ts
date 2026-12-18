@@ -1,5 +1,11 @@
 import { z } from "zod"
 
+import {
+  giftScheduleSchema,
+  routinePrompt,
+  routineTitle,
+  timeZoneSchema,
+} from "@/lib/routine-policy"
 import { planLimits } from "@/lib/billing-policy"
 import type { AccountPlan } from "@/lib/plan-cache"
 
@@ -21,6 +27,20 @@ export const giftDefaults = {
   linkDays: 90,
 }
 
+// Gifts can schedule recurring days, never connected-account triggers.
+const giftRoutineSchema = z.object({
+  title: routineTitle,
+  prompt: routinePrompt,
+  schedule: giftScheduleSchema,
+})
+export type GiftRoutine = z.infer<typeof giftRoutineSchema>
+
+export const giftRoutineChoiceSchema = z.object({
+  timezone: timeZoneSchema,
+  enabled: z.boolean(),
+})
+export type GiftRoutineChoice = z.infer<typeof giftRoutineChoiceSchema>
+
 // A bot made in the claimer's account, resolved when the gift is made so a
 // later change to the starting roles can't change what the card promised
 export type GiftStarterBot = {
@@ -30,6 +50,7 @@ export type GiftStarterBot = {
   avatar: string
   /** The starting role's first proposal, for the bot's greeting */
   brief?: string
+  routine?: GiftRoutine
 }
 
 const emailField = z
@@ -55,6 +76,7 @@ export const giftBotFields = z.object({
     .trim()
     .min(1, "Say what the bot does.")
     .max(100, "Keep it under 100 characters."),
+  routine: giftRoutineSchema.optional(),
   note: z.string().trim().max(500, "Keep it under 500 characters."),
 })
 
@@ -224,6 +246,10 @@ export const giftMessages = {
   expired: "This gift link has expired.",
   claimed: "This gift has already been claimed.",
   ended: "Your gifted Pro access has ended.",
+  routineCapacity:
+    "There isn't enough room for the routines in this gift. Remove an existing routine and try again.",
+  routineChoice:
+    "Choose whether to start your routines and check your device’s time zone.",
   capacity:
     "There isn't enough room for all the starter bots. Free up space on your team and try again.",
   wrongEmail:

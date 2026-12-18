@@ -15,21 +15,61 @@ export const MIN_INTERVAL_HOURS = 1
 export const ROUTINE_LIMIT_ERROR = `The free plan includes ${planCount(ROUTINE_LIMITS.free, "routine")}. Upgrade your Krafty plan to schedule more.`
 export const PAID_ROUTINE_LIMIT_ERROR = `You can have up to ${ROUTINE_LIMITS.paid} routines.`
 
+export const routineTitle = z
+  .string()
+  .trim()
+  .min(1, "Give the routine a name.")
+  .max(60, "Keep it under 60 characters.")
+export const routinePrompt = z
+  .string()
+  .trim()
+  .min(1, "Tell the bot what to do each time.")
+  .max(2000, "Keep it under 2000 characters.")
+
 const time = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Pick a time like 08:30.")
 
+export const dailyScheduleSchema = z.object({
+  kind: z.literal("daily"),
+  time,
+  // 0 is Sunday. Every day when all seven are listed.
+  days: z
+    .array(z.number().int().min(0).max(6))
+    .min(1, "Pick at least one day.")
+    .max(7)
+    .transform((days) => [...new Set(days)].sort()),
+})
+
+// An imported gift can include a finite series. Keep the questions out of
+// the agent's tool input schema and the ordinary routine creation API.
+export const giftScheduleSchema = dailyScheduleSchema
+  .extend({
+    series: z
+      .object({
+        start: z.iso.date(),
+        // When the opening question has its own date, question two anchors
+        // the remaining weekly schedule.
+        weeklyFrom: z.iso.date().optional(),
+        questions: z.array(z.string().trim().min(1).max(400)).min(1).max(52),
+      })
+      .refine(
+        ({ start, weeklyFrom, questions }) =>
+          !weeklyFrom || (weeklyFrom > start && questions.length >= 2),
+        "The weekly schedule must start after the opening question."
+      )
+      .optional(),
+  })
+  .refine(
+    ({ series, days }) =>
+      !series ||
+      (days.length === 1 &&
+        days[0] === new Date(series.weeklyFrom ?? series.start).getUTCDay()),
+    "The selected day must match the weekly schedule."
+  )
+
 export const routineScheduleSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("daily"),
-    time,
-    // 0 is Sunday. Every day when all seven are listed.
-    days: z
-      .array(z.number().int().min(0).max(6))
-      .min(1, "Pick at least one day.")
-      .max(7)
-      .transform((days) => [...new Set(days)].sort()),
-  }),
+  dailyScheduleSchema,
   z.object({
     kind: z.literal("interval"),
     hours: z
@@ -53,7 +93,8 @@ export const routineScheduleSchema = z.discriminatedUnion("kind", [
   // due on a clock: the app's event starts each run.
   eventScheduleSchema,
 ])
-export type RoutineSchedule = z.infer<typeof routineScheduleSchema>
+export type RoutineSchedule =
+  z.infer<typeof routineScheduleSchema> | z.infer<typeof giftScheduleSchema>
 
 export function isTimeZone(zone: string) {
   try {
@@ -176,6 +217,36 @@ export function normalizeSchedule(
   return instant ? { kind: "once", at: instant.toISOString() } : schedule
 }
 
+// Compare calendar dates in the routine's zone, not elapsed hours across DST.
+const weekMs = 7 * 86_400_000
+type QuestionSeries = NonNullable<z.infer<typeof giftScheduleSchema>["series"]>
+
+function seriesDate({ start, weeklyFrom }: QuestionSeries, index: number) {
+  return weeklyFrom && index > 0
+    ? new Date(Date.parse(weeklyFrom) + (index - 1) * weekMs)
+    : new Date(Date.parse(start) + index * weekMs)
+}
+
+function seriesWeek(series: QuestionSeries, at: Date, zone: string) {
+  const { year, month, day } = zonedParts(at, zone)
+  const today = Date.UTC(year, month - 1, day)
+  if (today < Date.parse(series.start)) return -1
+  const second = seriesDate(series, 1).getTime()
+  return today < second ? 0 : 1 + Math.floor((today - second) / weekMs)
+}
+
+export function weeklyQuestion(
+  schedule: RoutineSchedule,
+  zone: string,
+  at: Date
+) {
+  if (!("series" in schedule) || !schedule.series) return undefined
+  // A manual run between scheduled dates can revisit the current question.
+  return (
+    schedule.series.questions[seriesWeek(schedule.series, at, zone)] ?? null
+  )
+}
+
 // When a routine runs next, strictly after `after`. Null when it never will.
 export function nextRunAt(
   schedule: RoutineSchedule,
@@ -193,6 +264,25 @@ export function nextRunAt(
       return new Date(after.getTime() + schedule.hours * 3_600_000)
     case "daily": {
       const [hour, minute] = schedule.time.split(":").map(Number)
+      if ("series" in schedule && schedule.series) {
+        const { series } = schedule
+        const current = Math.max(0, seriesWeek(series, after, zone))
+        for (let i = current; i < series.questions.length; i++) {
+          const date = seriesDate(series, i)
+          const at = zonedTime(
+            {
+              year: date.getUTCFullYear(),
+              month: date.getUTCMonth() + 1,
+              day: date.getUTCDate(),
+            },
+            hour,
+            minute,
+            zone
+          )
+          if (at > after) return at
+        }
+        return null
+      }
       const today = zonedParts(after, zone)
       for (let offset = 0; offset <= 8; offset++) {
         // Noon UTC never crosses a date line when stepping whole days
@@ -255,6 +345,15 @@ export function describeSchedule(schedule: RoutineSchedule, zone: string) {
             : days === "0,6"
               ? "Weekends"
               : schedule.days.map((day) => weekdays[day]).join(", ")
+      if ("series" in schedule && schedule.series?.weeklyFrom) {
+        const date = new Intl.DateTimeFormat("en-US", {
+          month: "short",
+          day: "numeric",
+          timeZone: "UTC",
+        })
+        const { start, weeklyFrom } = schedule.series
+        return `${clock(schedule.time)} on ${date.format(new Date(start))}, then weekly from ${label}, ${date.format(new Date(weeklyFrom))}`
+      }
       return `${label} at ${clock(schedule.time)}`
     }
   }

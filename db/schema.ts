@@ -20,7 +20,9 @@ import { z } from "zod"
 import { featureIds } from "@/lib/feature-votes"
 import { containsSecret } from "@/lib/memory-policy"
 import {
+  routinePrompt,
   routineScheduleSchema,
+  routineTitle,
   timeZoneSchema,
   type RoutineSchedule,
 } from "@/lib/routine-policy"
@@ -1072,17 +1074,6 @@ export type MemoryUpdate = z.infer<typeof memoryUpdateSchema>
 export type AboutYou = z.infer<typeof aboutYouSchema>
 export type MemorySettings = z.infer<typeof memorySettingsSchema>
 export type MorningSummarySettings = z.infer<typeof morningSummarySchema>
-
-const routineTitle = (schema: z.ZodString) =>
-  schema
-    .trim()
-    .min(1, "Give the routine a name.")
-    .max(60, "Keep it under 60 characters.")
-const routinePrompt = (schema: z.ZodString) =>
-  schema
-    .trim()
-    .min(1, "Tell the bot what to do each time.")
-    .max(2000, "Keep it under 2000 characters.")
 
 // A new routine. The chat it reports to is picked server-side from the bot.
 export const routineInsertSchema = createInsertSchema(routines, {

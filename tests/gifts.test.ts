@@ -3,8 +3,17 @@ import { after, before, mock, test } from "node:test"
 import { eq } from "drizzle-orm"
 
 import { startTestDatabase } from "./helpers/test-db"
-import { gifts, accountPlans, bots, usageEntries } from "../db/schema"
+import {
+  gifts,
+  accountPlans,
+  bots,
+  usageEntries,
+  routines,
+  giftCreateSchema,
+  type GiftCreateInput,
+} from "../db/schema"
 import { accountPlan, planLimits } from "../lib/billing-policy"
+import { ROUTINE_LIMITS } from "../lib/routine-policy"
 import { giftMessages } from "../lib/gift-policy"
 import { giftRequestToken, giftToken, verifyGiftToken } from "../lib/gift-links"
 import { publicBot, publicChat } from "../lib/api-shapes"
@@ -36,13 +45,11 @@ const deps = {
   getPlan: async () => accountPlan([]),
   afterResponse: () => {},
 }
-async function create(
-  input: Partial<typeof draft> & { recipientEmail?: string } = {}
-) {
+async function create(input: Partial<GiftCreateInput> = {}, now?: number) {
   const gift = await service.createGift(
     "admin",
     { ...draft, ...input },
-    { secret }
+    { secret, now }
   )
   const url = new URL(gift.link)
   assert.equal(url.pathname, "/gift/" + gift.id)
@@ -388,16 +395,14 @@ test("only a valid fragment sets a short-lived, restricted gift cookie", async (
 
 test("a team without room for every starter keeps its gift unclaimed", async () => {
   const userId = "full"
-  await db
-    .insert(bots)
-    .values(
-      Array.from({ length: planLimits.paid.bots - 1 }, (_, i) => ({
-        userId,
-        id: "existing-" + i,
-        name: "Bot " + i,
-        job: "Test",
-      }))
-    )
+  await db.insert(bots).values(
+    Array.from({ length: planLimits.paid.bots - 1 }, (_, i) => ({
+      userId,
+      id: "existing-" + i,
+      name: "Bot " + i,
+      job: "Test",
+    }))
+  )
   const card = await create()
   assert.deepEqual(await service.claimGift(userId, card.token, deps), {
     ok: false,
@@ -407,4 +412,296 @@ test("a team without room for every starter keeps its gift unclaimed", async () 
     (await service.previewGift(card.token, userId, { secret })).state,
     "available"
   )
+})
+
+const weekly = {
+  title: "Saturday reading",
+  prompt: "Find one excellent essay",
+  schedule: { kind: "daily" as const, time: "09:00", days: [6] },
+}
+const scheduled = [
+  { ...draft.bots[0], routine: weekly },
+  { ...draft.bots[1], routine: { ...weekly, title: "Other reading" } },
+  draft.bots[2],
+]
+const routineChoice = { timezone: "America/Chicago", enabled: true }
+
+test("gift schedules are recurring local times, never events or malformed tasks", () => {
+  for (const patch of [
+    { title: "   " },
+    { prompt: "" },
+    { prompt: "x".repeat(2001) },
+    { schedule: { ...weekly.schedule, days: [] } },
+    { schedule: { ...weekly.schedule, time: "24:01" } },
+    {
+      schedule: {
+        ...weekly.schedule,
+        series: { start: "2027-03-07", questions: ["Wrong weekday?"] },
+      },
+    },
+    {
+      schedule: {
+        ...weekly.schedule,
+        series: { start: "2027-03-06", questions: [] },
+      },
+    },
+    {
+      schedule: {
+        ...weekly.schedule,
+        series: { start: "2027-03-06", questions: ["  "] },
+      },
+    },
+    { schedule: { kind: "interval", hours: 1 } },
+    {
+      schedule: {
+        kind: "event",
+        trigger: "GMAIL_NEW_GMAIL_MESSAGE",
+        accountId: "other",
+      },
+    },
+  ]) {
+    assert.equal(
+      giftCreateSchema.safeParse({
+        ...draft,
+        bots: [{ ...draft.bots[0], routine: { ...weekly, ...patch } }],
+      }).success,
+      false
+    )
+  }
+})
+
+test("one claim binds each schedule to its owner's bot and direct chat, even on simultaneous retries", async () => {
+  const now = Date.parse("2026-12-25T18:00Z")
+  const card = await create({ bots: scheduled }, now)
+  const user = "weekly"
+  const preview = await service.previewGift(card.token, null, { secret, now })
+  assert.ok(preview.state === "available")
+  assert.deepEqual(preview.bots[0].routine, {
+    title: weekly.title,
+    schedule: weekly.schedule,
+  })
+  assert.doesNotMatch(
+    JSON.stringify(preview),
+    /excellent essay|Private instructions/
+  )
+  for (const choice of [
+    undefined,
+    { ...routineChoice, timezone: "bad-zone" },
+  ]) {
+    assert.deepEqual(
+      await service.claimGift(user, card.token, {
+        ...deps,
+        now,
+        routineChoice: choice,
+      }),
+      { ok: false, error: giftMessages.routineChoice }
+    )
+  }
+  const queue: (() => Promise<void>)[] = []
+  const openings: unknown[] = []
+  const options = {
+    ...deps,
+    now,
+    routineChoice,
+    afterResponse: (work: () => Promise<void>) => queue.push(work),
+    greet: async (
+      ...args: Parameters<
+        typeof import("../lib/bot-setup-session").startBotSetupSession
+      >
+    ) => {
+      openings.push(args[3])
+      return { publicAccessToken: "test" }
+    },
+  }
+  const results = await Promise.all(
+    [1, 2].map(() => service.claimGift(user, card.token, options))
+  )
+  assert.ok(results.every((result) => result.ok))
+  await Promise.all(queue.map((run) => run()))
+  assert.deepEqual(openings[0], {
+    title: weekly.title,
+    schedule: "Sat at 9am",
+    enabled: true,
+  })
+  assert.equal(queue.length, 3)
+  const { listRoutines } = await import("../services/routines")
+  const { listChats } = await import("../services/chats")
+  const chats = await listChats(user)
+  const rows = await listRoutines(user)
+  assert.equal(rows.length, 2)
+  assert.equal(new Set(rows.map((row) => row.botId)).size, 2)
+  for (const row of rows) {
+    assert.equal(row.enabled, true)
+    assert.equal(row.timezone, routineChoice.timezone)
+    assert.equal(row.nextRunAt?.toISOString(), "2026-12-26T15:00:00.000Z")
+    assert.equal(row.prompt, weekly.prompt)
+    assert.equal(
+      chats.find((chat) => chat.id === row.chatId)?.bots[0].id,
+      row.botId
+    )
+  }
+  assert.deepEqual(await listRoutines("other-weekly"), [])
+  await db.delete(routines).where(eq(routines.userId, user))
+  assert.ok((await service.claimGift(user, card.token, options)).ok)
+  assert.deepEqual(await listRoutines(user), [])
+})
+
+test("a routine failure rolls back the gift, then a paused claim cannot be activated by replay", async () => {
+  const card = await create({ bots: scheduled })
+  const user = "paused"
+  await database.pool.query(
+    "alter table routines add constraint fail_routine check (title <> 'Other reading') not valid"
+  )
+  try {
+    await assert.rejects(
+      service.claimGift(user, card.token, { ...deps, routineChoice }),
+      /Failed query/
+    )
+    assert.equal(
+      (await service.previewGift(card.token, user, { secret })).state,
+      "available"
+    )
+    assert.deepEqual(
+      await db.select().from(bots).where(eq(bots.userId, user)),
+      []
+    )
+    assert.deepEqual(
+      await db.select().from(routines).where(eq(routines.userId, user)),
+      []
+    )
+  } finally {
+    await database.pool.query(
+      "alter table routines drop constraint fail_routine"
+    )
+  }
+  assert.ok(
+    (
+      await service.claimGift(user, card.token, {
+        ...deps,
+        routineChoice: { ...routineChoice, enabled: false },
+      })
+    ).ok
+  )
+  await service.claimGift(user, card.token, { ...deps, routineChoice })
+  const rows = await db.select().from(routines).where(eq(routines.userId, user))
+  assert.equal(rows.length, 2)
+  assert.ok(rows.every((row) => !row.enabled && row.nextRunAt === null))
+})
+
+test("the paid routine limit applies to the entire gift", async () => {
+  const card = await create({ bots: scheduled })
+  const userId = "full-routines"
+  const { insertTeammate } = await import("../lib/teammates")
+  const botId = "existing-bot"
+  const chatId = "existing-chat"
+  await db.transaction((tx) =>
+    insertTeammate(
+      tx,
+      userId,
+      { name: "Test", job: "Read", instructions: null },
+      { botId, chatId },
+      true
+    )
+  )
+  await db.insert(routines).values(
+    Array.from({ length: ROUTINE_LIMITS.paid - 1 }, () => ({
+      ...weekly,
+      userId,
+      botId,
+      chatId,
+      timezone: "UTC",
+      enabled: false,
+    }))
+  )
+  assert.deepEqual(
+    await service.claimGift(userId, card.token, { ...deps, routineChoice }),
+    { ok: false, error: giftMessages.routineCapacity }
+  )
+  assert.equal(
+    (await service.previewGift(card.token, userId, { secret })).state,
+    "available"
+  )
+})
+
+test("weekly questions follow shared calendar dates across late claims, DST and the last run", async () => {
+  const { runRoutine, listRoutines } = await import("../lib/routines")
+  const { planDueRun, weeklyQuestion } = await import("../lib/routine-policy")
+  const questions = ["One?", "Two?", "Three?"]
+  const schedule = {
+    kind: "daily" as const,
+    days: [0],
+    time: "17:00",
+    series: { start: "2027-03-07", questions },
+  }
+  const routine = {
+    title: "Sunday discussion",
+    prompt: "Give one example.",
+    schedule,
+  }
+  const bots = [{ ...draft.bots[0], routine }]
+  const start = Date.parse("2027-03-05T12:00Z")
+  const due = new Date("2027-03-14T22:00Z")
+  const posts: string[] = []
+  for (const [i, now] of [
+    start,
+    Date.parse("2027-03-10T12:00Z"),
+    Date.parse("2027-03-22T12:00Z"),
+  ].entries()) {
+    const card = await create({ bots, linkDays: 30 }, start)
+    const owner = "discussion-" + i
+    const preview = await service.previewGift(card.token, null, { secret, now })
+    assert.ok(preview.state === "available")
+    assert.equal(preview.bots[0].routine?.weeks, 3)
+    assert.doesNotMatch(JSON.stringify(preview), /One\?/)
+    assert.ok(
+      (
+        await service.claimGift(owner, card.token, {
+          ...deps,
+          now,
+          routineChoice,
+        })
+      ).ok
+    )
+    const rows = await db
+      .select()
+      .from(routines)
+      .where(eq(routines.userId, owner))
+    if (i === 2) {
+      assert.equal(rows.length, 0)
+      continue
+    }
+    assert.equal(rows.length, 1)
+    const [row] = rows
+    assert.doesNotMatch(JSON.stringify(await listRoutines(owner)), /Three\?/)
+    if (i === 0) {
+      assert.equal(row.nextRunAt?.toISOString(), "2027-03-07T23:00:00.000Z")
+      const missed = planDueRun(
+        row,
+        row.nextRunAt!,
+        new Date("2027-03-10T12:00Z")
+      )
+      assert.equal(missed.action, "missed")
+      assert.deepEqual(missed.next, due)
+    } else assert.deepEqual(row.nextRunAt, due)
+    const last = planDueRun(row, due, due).next!
+    assert.equal(last.toISOString(), "2027-03-21T22:00:00.000Z")
+    assert.equal(planDueRun(row, last, last).next, null)
+    assert.equal(
+      weeklyQuestion(row.schedule, row.timezone, new Date(start)),
+      null
+    )
+    assert.equal(
+      weeklyQuestion(row.schedule, row.timezone, new Date("2027-03-28T22:00Z")),
+      null
+    )
+    await runRoutine(row, due, {
+      check: async () => undefined,
+      post: async (_chat, message) => {
+        assert.match(message.text, /Two\?/)
+        assert.doesNotMatch(message.text, /One\?|Three\?/)
+        posts.push(message.displayPrompt!)
+      },
+    })
+  }
+  assert.deepEqual(posts, Array(2).fill("Sunday discussion\n\nTwo?"))
 })

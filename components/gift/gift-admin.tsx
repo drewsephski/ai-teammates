@@ -4,7 +4,7 @@ import { useRef, useState } from "react"
 import { CopyIcon, DownloadIcon, QrCodeIcon } from "lucide-react"
 import { QRCodeCanvas } from "qrcode.react"
 
-import { revokeGift } from "@/actions/gifts"
+import { createGift, revokeGift } from "@/actions/gifts"
 import { GiftAdminForm } from "@/components/gift/gift-admin-form"
 import {
   AlertDialog,
@@ -52,7 +52,11 @@ export function GiftAdmin({
 
   return (
     <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-      <GiftAdminForm roles={roles} onCreated={setShared} />
+      <GiftAdminForm
+        roles={roles}
+        createGift={createGift}
+        onCreated={setShared}
+      />
       <section aria-labelledby="gift-history-title" className="min-w-0">
         <h2 id="gift-history-title" className="px-1 text-xl font-semibold">
           Gift history

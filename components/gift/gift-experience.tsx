@@ -26,7 +26,7 @@ export function GiftExperience({
       account={
         account && {
           email: account.email,
-          claim: () => claimGift(token),
+          claim: (choice) => claimGift(token, choice),
           switchAccount: (
             <SignOutButton redirectUrl={`/gift/${token}?opened=1`}>
               <button type="button" className={styles.switchAccount}>

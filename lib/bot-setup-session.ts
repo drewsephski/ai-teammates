@@ -1,5 +1,9 @@
 import { botSetupMessageId } from "@/lib/bot-setup-tools"
-import { botOpeningPrompt, type OpeningBot } from "@/lib/bot-opening"
+import {
+  botOpeningPrompt,
+  type OpeningBot,
+  type OpeningBrief,
+} from "@/lib/bot-opening"
 import { postChatMessage } from "@/lib/chat-dispatch"
 
 // Session + opening turn. The greeting is sent once per bot, so a retry or a
@@ -9,7 +13,7 @@ export async function startBotSetupSession(
   chatId: string,
   bot: OpeningBot,
   firstName?: string | null,
-  brief?: string
+  brief?: OpeningBrief
 ) {
   const sent = await postChatMessage(
     chatId,

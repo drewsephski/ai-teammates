@@ -1,15 +1,25 @@
 import type { Bot } from "@/db/schema"
 
 export type OpeningBot = Pick<Bot, "id" | "name" | "job" | "setupComplete">
+export type OpeningBrief =
+  | string
+  | {
+      title: string
+      schedule: string
+      enabled: boolean
+    }
 
 // A template bot (lib/bot-templates.ts) passes its starter prompt as the brief,
 // so it opens by proposing that job instead of three general use cases.
 export function botOpeningPrompt(
   bot: OpeningBot,
   firstName?: string | null,
-  brief?: string
+  brief?: OpeningBrief
 ) {
   const configured = `Your bot profile is complete. Your name is ${JSON.stringify(bot.name)} and your role is ${JSON.stringify(bot.job)}. You are already configured: skip introductions, greetings, setup questions, profile changes, and configuration confirmation.`
+  if (bot.setupComplete && typeof brief === "object") {
+    return `${configured} This gift already includes the routine ${JSON.stringify(brief.title)} (${brief.schedule}). ${brief.enabled ? "It is scheduled. Mention when to expect updates here." : "It is paused. Mention that the person can enable it in Activity."} Give one useful example of something the person can ask you now. Keep it to two short sentences. Do not run, schedule, or change anything or call any tools.`
+  }
   const greeting = !bot.setupComplete
     ? "Begin your setup conversation now. Introduce yourself and guide the person through configuring you."
     : brief

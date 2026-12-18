@@ -43,6 +43,7 @@ import { recordActivity } from "@/lib/notify"
 import {
   assertRoutineCapacity,
   describeSchedule,
+  giftScheduleSchema,
   MISSED_RUN_ERROR,
   nextRunAt,
   normalizeSchedule,
@@ -56,6 +57,7 @@ import {
   routineRunPrompt,
   STOPPED_RUN_ERROR,
   stoppedRunIsRecent,
+  weeklyQuestion,
   stuckRoutineRunVerdict,
   type RoutineRunOutcome,
 } from "@/lib/routine-policy"
@@ -78,6 +80,10 @@ export type PublicRoutine = Omit<Routine, Internal> & { description: string }
 
 export function publicRoutine(row: Routine): PublicRoutine {
   const routine: Partial<Routine> = { ...row }
+  if ("series" in row.schedule && row.schedule.series) {
+    const { kind, time, days } = row.schedule
+    routine.schedule = { kind, time, days }
+  }
   delete routine.userId
   delete routine.triggerId
   delete routine.lastRunId
@@ -285,11 +291,20 @@ export async function updateRoutine(
   if (current.schedule.kind === "event" || patch.schedule?.kind === "event")
     return updateEventRoutine(current, patch, options)
   const timezone = patch.timezone ?? current.timezone
+  // A time edit from a client that only knows daily schedules must not
+  // silently turn a finite series into an endless, questionless routine.
+  const schedule =
+    patch.schedule && "series" in current.schedule && current.schedule.series
+      ? giftScheduleSchema.parse({
+          ...patch.schedule,
+          series: current.schedule.series,
+        })
+      : (patch.schedule ?? current.schedule)
   const merged = {
     ...current,
     ...patch,
     timezone,
-    schedule: normalizeSchedule(patch.schedule ?? current.schedule, timezone),
+    schedule: normalizeSchedule(schedule, timezone),
   }
   // Rescheduling or resuming starts the clock from now
   const reschedule =
@@ -589,6 +604,13 @@ export async function runRoutine(
     return "skipped" as const
   }
 
+  const question = weeklyQuestion(
+    routine.schedule,
+    routine.timezone,
+    scheduledAt
+  )
+  if (question === null)
+    return skip("This week is outside the scheduled series.")
   const reason = await deps.check(routine)
   if (reason) return skip(reason)
 
@@ -626,8 +648,18 @@ export async function runRoutine(
       routine.chatId,
       {
         id: messageId,
-        text: routineRunPrompt(routine, event),
-        displayPrompt: `Routine: ${routine.title}`,
+        text: routineRunPrompt(
+          question
+            ? {
+                title: routine.title,
+                prompt: `${routine.prompt}\n\nThis week's question, already shown in the chat:\n${question}`,
+              }
+            : routine,
+          event
+        ),
+        displayPrompt: question
+          ? `${routine.title}\n\n${question}`
+          : `Routine: ${routine.title}`,
       },
       { botId: routine.botId }
     )

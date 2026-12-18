@@ -4,6 +4,7 @@ import test from "node:test"
 import {
   describeSchedule,
   formatLocalTime,
+  giftScheduleSchema,
   MISSED_RUN_ERROR,
   missedRunGraceMs,
   nextRunAt,
@@ -15,11 +16,53 @@ import {
   routineOutcomeError,
   routineRunMessageId,
   routineScheduleSchema,
+  weeklyQuestion,
 } from "../lib/routine-policy"
 
 const daily = (time: string, days = [0, 1, 2, 3, 4, 5, 6]) =>
   routineScheduleSchema.parse({ kind: "daily", time, days })
 const iso = (date: Date | null) => date?.toISOString()
+
+test("a special opening date replaces the first weekly slot and keeps the rest in sync", () => {
+  const zone = "America/Chicago"
+  const series = {
+    start: "2026-12-25",
+    weeklyFrom: "2027-01-03",
+    questions: Array.from(
+      { length: 26 },
+      (_, index) => `Question ${index + 1}`
+    ),
+  }
+  const input = { kind: "daily", time: "17:00", days: [0], series }
+  const schedule = giftScheduleSchema.parse(input)
+  const opening = new Date("2026-12-25T23:00:00Z")
+  const second = new Date("2027-01-03T23:00:00Z")
+  const weekend = new Date("2026-12-27T23:00:00Z")
+  const last = new Date("2027-06-20T22:00:00Z")
+  assert.deepEqual(
+    nextRunAt(schedule, zone, new Date("2026-12-25T15:00Z")),
+    opening
+  )
+  assert.equal(weeklyQuestion(schedule, zone, opening), "Question 1")
+  assert.deepEqual(
+    planDueRun({ schedule, timezone: zone }, opening, opening).next,
+    second
+  )
+  assert.equal(weeklyQuestion(schedule, zone, weekend), "Question 1")
+  assert.deepEqual(nextRunAt(schedule, zone, weekend), second)
+  assert.equal(weeklyQuestion(schedule, zone, second), "Question 2")
+  assert.equal(weeklyQuestion(schedule, zone, last), "Question 26")
+  assert.equal(nextRunAt(schedule, zone, last), null)
+  for (const weeklyFrom of ["2026-12-20", "2026-12-25", "2027-01-04"]) {
+    assert.equal(
+      giftScheduleSchema.safeParse({
+        ...input,
+        series: { ...series, weeklyFrom },
+      }).success,
+      false
+    )
+  }
+})
 
 test("a one-off accepts a wall-clock time and reads it in the routine's zone", () => {
   const local = routineScheduleSchema.parse({
