@@ -13,12 +13,20 @@ export const POST = apiRoute<Context>(async (caller, request, { params }) => {
   const { chatId } = await params
   const desktop = await getDesktopUrl(caller, chatId)
   if (desktop.missing) return desktop
-  const { ticket, expiresAt } = createDesktopTicket(
+  const { ticket, expiresAt, viewerId } = createDesktopTicket(
     { userId: caller.userId, chatId },
     process.env.CLERK_SECRET_KEY ?? ""
   )
   const url = new URL(desktopSocketUrl(request.headers, desktop.url))
   url.searchParams.set("ticket", ticket)
   // inUseBy: the bot whose turn holds the computer now, or null
-  return { missing: false, url: url.href, expiresAt, inUseBy: desktop.inUseBy }
+  // `control` is additive. Installed builds keep using `inUseBy` and this POST.
+  return {
+    missing: false,
+    url: url.href,
+    expiresAt,
+    viewerId,
+    inUseBy: desktop.inUseBy,
+    control: desktop.control,
+  }
 })

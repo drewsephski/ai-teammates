@@ -15,6 +15,7 @@ export const COMPUTERS_BUSY_ERROR =
 export const DESKTOP_CLOSE = {
   usageLimit: { code: 4429, reason: "usage_limit" },
   sessionEnded: { code: 4410, reason: "session_ended" },
+  paused: { code: 4411, reason: "computer_paused" },
   // E2B's concurrent-sandbox cap or rate limit. A refused upgrade hides its
   // status from browser JavaScript, so the gateway accepts and closes with this.
   computersBusy: { code: 4503, reason: "computers_busy" },

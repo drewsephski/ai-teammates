@@ -1,9 +1,21 @@
+import { randomUUID } from "node:crypto"
 import { setTimeout as sleepFor } from "node:timers/promises"
 import * as Sentry from "@sentry/node"
 import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
 
 import { db } from "@/db"
 import { bots, computers } from "@/db/schema"
+import {
+  COMPUTER_CONTROL_INTERRUPTED,
+  computerControlView,
+  humanLeaseKey,
+  isHumanLease,
+  parseHumanLease,
+  resumeHandoff,
+  takeControlDecision,
+  type ComputerControl,
+  type HumanLeaseMode,
+} from "@/lib/computer-control-policy"
 import {
   isLeaseHolderGone,
   LEASE_POLL_MS,
@@ -27,7 +39,7 @@ import {
   sandboxTemplateName,
 } from "@/lib/e2b"
 import { withSandboxLock } from "@/lib/sandbox-lock"
-import { LOW_ALLOWANCE_SECONDS } from "@/lib/sandbox-policy"
+import { LOW_ALLOWANCE_SECONDS, SANDBOX_BUSY_ERROR } from "@/lib/sandbox-policy"
 import { getUsage } from "@/lib/usage"
 
 // Every person has one computer, shared by all their bots. Importable from
@@ -260,6 +272,7 @@ async function holderOf(userId: string) {
   const [row] = await db
     .select({
       botId: computers.leaseBotId,
+      chatId: computers.leaseChatId,
       name: bots.name,
       expiresAt: computers.leaseExpiresAt,
       runKey: computers.leaseRunKey,
@@ -318,6 +331,15 @@ export async function acquireComputerLease(
       )
       .returning({ userId: computers.userId })
     if (taken) return { ok: true }
+    const heldNow = await holderOf(userId)
+    // The person has the computer. Don't wait out their lease.
+    if (
+      heldNow?.runKey &&
+      isHumanLease(heldNow.runKey) &&
+      heldNow.expiresAt &&
+      heldNow.expiresAt.getTime() > now
+    )
+      return { ok: false, heldBy: { botId: "", name: "you" } }
     if (attempt >= polls) break
     await sleep(pollMs)
   }
@@ -353,8 +375,294 @@ export async function renewComputerLease(
   return !!renewed
 }
 
+// Any unexpired lease, including the person's, so a turn that was cancelled
+// when they took control does not pause the machine out from under them.
+async function activeLease(userId: string) {
+  const held = await holderOf(userId)
+  if (
+    !held?.runKey ||
+    !held.expiresAt ||
+    held.expiresAt.getTime() <= Date.now()
+  )
+    return null
+  return held.runKey
+}
+
+function leaseSnapshot(
+  held: {
+    runKey: string | null
+    chatId: string | null
+    botId: string | null
+    name: string | null
+    expiresAt: Date | null
+  } | null,
+  now: number
+): ComputerControl {
+  return computerControlView(
+    {
+      runKey: held?.runKey ?? null,
+      chatId: held?.chatId ?? null,
+      botId: held?.botId ?? null,
+      name: held?.name ?? null,
+      expiresAt: held?.expiresAt ?? null,
+    },
+    now
+  )
+}
+
+export async function readComputerControl(userId: string, now = Date.now()) {
+  return leaseSnapshot(await holderOf(userId), now)
+}
+
+// Swaps the lease to the person in one update. The replaced agent run id is
+// returned so the caller can cancel that run; releasing the old key afterward
+// no longer matches, so the person's lease stays.
+export async function takeHumanComputerLease(
+  userId: string,
+  chatId: string,
+  now = Date.now(),
+  signal?: AbortSignal,
+  isLive = () => true,
+  leaseId?: string
+) {
+  const disconnected = () => signal?.aborted || !isLive()
+  const assertConnected = () => {
+    if (disconnected()) throw new Error(COMPUTER_CONTROL_INTERRUPTED)
+  }
+  assertConnected()
+  const { current, decision, control } = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        runKey: computers.leaseRunKey,
+        chatId: computers.leaseChatId,
+        botId: computers.leaseBotId,
+        expiresAt: computers.leaseExpiresAt,
+        lastUsedAt: computers.lastUsedAt,
+      })
+      .from(computers)
+      .where(eq(computers.userId, userId))
+      .for("update")
+    assertConnected()
+    if (!current) throw new Error("Your computer has not been provisioned yet.")
+    if (leaseId && parseHumanLease(current.runKey)?.mode === "resuming")
+      throw new Error(SANDBOX_BUSY_ERROR)
+    const decision = takeControlDecision(
+      current,
+      chatId,
+      now,
+      leaseId ?? randomUUID(),
+      leaseId !== undefined
+    )
+    const at = new Date(now)
+    const expiry = leaseExpiry(now)
+    await tx
+      .update(computers)
+      .set({
+        leaseBotId: decision.botId,
+        leaseChatId: decision.chatId,
+        leaseRunKey: decision.runKey,
+        leaseExpiresAt: expiry,
+        lastUsedAt: at,
+        updatedAt: at,
+      })
+      .where(eq(computers.userId, userId))
+    assertConnected()
+    return {
+      current,
+      decision,
+      control: computerControlView(
+        {
+          runKey: decision.runKey,
+          chatId: decision.chatId,
+          botId: null,
+          name: null,
+          expiresAt: expiry,
+        },
+        now
+      ),
+    }
+  })
+  // The viewer may close while the database acknowledges commit. Undo only
+  // our own write and leave any newer holder alone. The caller cannot cancel
+  // the displaced bot unless this function returns a confirmed grant.
+  if (disconnected()) {
+    if (decision.runKey !== current.runKey)
+      await db
+        .update(computers)
+        .set({
+          leaseRunKey: current.runKey,
+          leaseChatId: current.chatId,
+          leaseBotId: current.botId,
+          leaseExpiresAt: current.expiresAt,
+          lastUsedAt: current.lastUsedAt,
+        })
+        .where(
+          and(
+            eq(computers.userId, userId),
+            eq(computers.leaseRunKey, decision.runKey)
+          )
+        )
+    throw new Error(COMPUTER_CONTROL_INTERRUPTED)
+  }
+  return { replacedRunId: decision.replacedRunId, control }
+}
+
+// Extends the person's lease while a viewer is connected. An agent lease is
+// left to the turn that holds it.
+export async function renewHumanComputerLease(
+  userId: string,
+  now = Date.now()
+) {
+  const held = await holderOf(userId)
+  if (!held?.runKey || !held.expiresAt || !isHumanLease(held.runKey))
+    return false
+  return renewComputerLease(userId, held.runKey, now)
+}
+
+// This turn still holds the computer. A human lease, a different turn, or a
+// read that fails the caller is not held: in-flight work must stop.
+export async function computerLeaseHeld(
+  userId: string,
+  runKey: string,
+  now = Date.now()
+) {
+  const held = await holderOf(userId)
+  return (
+    !!held?.runKey &&
+    held.runKey === runKey &&
+    !!held.expiresAt &&
+    held.expiresAt.getTime() > now
+  )
+}
+
+// One winner moves an interrupted lease to `resuming` and returns the chat,
+// the bot, and the stable message id. A lease already resuming returns the
+// same id so a retry posts the same message. Anything else returns null.
+export async function claimHumanResume(
+  userId: string,
+  now = Date.now(),
+  leaseId?: string
+) {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        runKey: computers.leaseRunKey,
+        chatId: computers.leaseChatId,
+        botId: computers.leaseBotId,
+        expiresAt: computers.leaseExpiresAt,
+      })
+      .from(computers)
+      .where(eq(computers.userId, userId))
+      .for("update")
+    if (!current?.runKey) return null
+    if (leaseId && parseHumanLease(current.runKey)?.token !== leaseId)
+      return null
+    const handoff = resumeHandoff(
+      {
+        runKey: current.runKey,
+        chatId: current.chatId,
+        botId: current.botId,
+        name: null,
+        expiresAt: current.expiresAt,
+      },
+      now
+    )
+    if (!handoff) return null
+    if (handoff.fromKey !== handoff.resumingKey) {
+      const [updated] = await tx
+        .update(computers)
+        .set({ leaseRunKey: handoff.resumingKey, updatedAt: new Date(now) })
+        .where(
+          and(
+            eq(computers.userId, userId),
+            eq(computers.leaseRunKey, handoff.fromKey)
+          )
+        )
+        .returning({ userId: computers.userId })
+      if (!updated) return null
+    }
+    return handoff
+  })
+}
+
+// The resume message did not land, and the computer is free again. Put the
+// interrupted lease back so a retry posts the same message id. A lease someone
+// else took in the meantime is left alone.
+export async function restoreHumanResume(
+  userId: string,
+  handoff: { fromKey: string; chatId: string; botId: string | null },
+  now = Date.now()
+) {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        runKey: computers.leaseRunKey,
+        expiresAt: computers.leaseExpiresAt,
+      })
+      .from(computers)
+      .where(eq(computers.userId, userId))
+      .for("update")
+    if (!current) return false
+    if (
+      current.runKey &&
+      (!current.expiresAt || current.expiresAt.getTime() > now)
+    )
+      return false
+    const at = new Date(now)
+    const [restored] = await tx
+      .update(computers)
+      .set({
+        leaseRunKey: humanLeaseKey(
+          handoff.chatId,
+          "released",
+          parseHumanLease(handoff.fromKey)?.token
+        ),
+        leaseChatId: handoff.chatId,
+        leaseBotId: handoff.botId,
+        leaseExpiresAt: null,
+        updatedAt: at,
+      })
+      .where(eq(computers.userId, userId))
+      .returning({ userId: computers.userId })
+    return !!restored
+  })
+}
+
+// The last viewer leaving frees an idle computer. An interrupted task stays
+// until Resume or the lease lapses, and an agent lease stays with its turn.
+// `release` from the control bar also clears an interrupted lease.
+export async function releaseHumanComputerLease(
+  userId: string,
+  modes: readonly HumanLeaseMode[] = ["idle"],
+  leaseId?: string,
+  stillUnwatched = () => true
+) {
+  const held = await holderOf(userId)
+  const human = parseHumanLease(held?.runKey)
+  if (!held?.runKey || !human || !modes.includes(human.mode)) return false
+  if ((leaseId && human.token !== leaseId) || !stillUnwatched()) return false
+  if (leaseId && human.mode === "interrupted") {
+    const [released] = await db
+      .update(computers)
+      .set({
+        leaseRunKey: humanLeaseKey(human.chatId, "released", leaseId),
+        leaseExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(computers.userId, userId),
+          eq(computers.leaseRunKey, held.runKey)
+        )
+      )
+      .returning({ userId: computers.userId })
+    return !!released
+  }
+  return releaseComputerLease(userId, held.runKey)
+}
+
 export async function releaseComputerLease(userId: string, runKey: string) {
-  await db
+  const [released] = await db
     .update(computers)
     .set({
       leaseBotId: null,
@@ -364,6 +672,8 @@ export async function releaseComputerLease(userId: string, runKey: string) {
       updatedAt: new Date(),
     })
     .where(and(eq(computers.userId, userId), eq(computers.leaseRunKey, runKey)))
+    .returning({ userId: computers.userId })
+  return !!released
 }
 
 type Executor = Pick<typeof db, "update">
@@ -401,6 +711,8 @@ export async function computerInUseBy(userId: string, now = Date.now()) {
   const held = await holderOf(userId)
   if (!held?.runKey || !held.expiresAt || held.expiresAt.getTime() <= now)
     return null
+  // A person typing is not a bot. Installed apps keep showing nobody.
+  if (isHumanLease(held.runKey)) return null
   return { botId: held.botId ?? "", name: held.name ?? "Another bot" }
 }
 
@@ -520,7 +832,7 @@ export async function pauseComputerIfLowAllowance(
   const provider = deps.provider ?? e2b
   const sandboxId = await accountComputerId(userId)
   if (!sandboxId) return { paused: false, remainingSeconds: null }
-  if (await (deps.inUse ?? computerInUseBy)(userId))
+  if (await (deps.inUse ?? activeLease)(userId))
     return { paused: false, remainingSeconds: null }
   const present = await (deps.meter ?? meterSandbox)(sandboxId)
   if (!present) return { paused: false, remainingSeconds: null }

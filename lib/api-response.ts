@@ -1,3 +1,4 @@
+import { COMPUTER_CONTROL_INTERRUPTED } from "@/lib/computer-control-policy"
 import { AppleAccountBusyError } from "@/lib/apple-account-policy"
 import { EMAIL_CHANGED_ERROR } from "@/lib/email-draft"
 import { FEEDBACK_RATE_LIMIT_ERROR } from "@/lib/feedback"
@@ -112,7 +113,10 @@ export function apiErrorResponse(error: unknown): {
     message === APPROVAL_EXPIRED_ERROR ||
     message === EMAIL_CHANGED_ERROR ||
     // A running command holds the shared computer; retrying works
-    message === SANDBOX_BUSY_ERROR
+    message === SANDBOX_BUSY_ERROR ||
+    // Take control before Start. The computer row does not exist yet.
+    message === "Your computer has not been provisioned yet." ||
+    message === COMPUTER_CONTROL_INTERRUPTED
   )
     return fail(409, "conflict", message)
   if (

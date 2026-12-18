@@ -17,20 +17,41 @@ import {
   sidebarPreferences,
   type GroupChatInsert,
 } from "@/db/schema"
+import { postChatMessage } from "@/lib/chat-dispatch"
 import { chatTranscriptStorage } from "@/lib/chat-transcript-storage"
 import { delegationSourceId } from "@/lib/chat-origin"
 import { chatTurnState } from "@/lib/chat-turn"
 import {
   accountComputerId,
+  claimHumanResume,
   computerInUseBy,
   ensureAccountComputer,
   pauseAccountComputer,
+  readComputerControl,
+  releaseComputerLease,
+  releaseHumanComputerLease,
   releaseLeaseHeldBy,
   resetAccountComputer,
+  restoreHumanResume,
+  takeHumanComputerLease,
   touchComputer,
 } from "@/lib/account-computer"
+import {
+  COMPUTER_CONTROL_INTERRUPTED,
+  computerControlActionSchema,
+  RESUME_TASK_TEXT,
+  type ComputerControlAction,
+  type ComputerControlResult,
+} from "@/lib/computer-control-policy"
+import {
+  endDesktopViewerControl,
+  liveDesktopViewer,
+  pauseDesktopStreams,
+  pendingDesktopPause,
+} from "@/lib/desktop-viewer-registry"
 import { getComputerInfo } from "@/lib/e2b"
 import { SandboxMissingError } from "@/lib/sandbox-lifecycle"
+import { SANDBOX_BUSY_ERROR } from "@/lib/sandbox-policy"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
 import { sidebarOrderSchema } from "@/lib/sidebar-order"
 import { getUsage } from "@/lib/usage"
@@ -191,13 +212,21 @@ export async function mintChatAccessToken(caller: Caller, chatId: string) {
 // The app reads the same from GET /api/v1/chats/:id/status, so no route of its own.
 export async function getComputerInUse(userId: string, chatId: string) {
   await ownedChat(userId, chatId)
-  return { inUseBy: await computerInUseBy(userId) }
+  const [inUseBy, control] = await Promise.all([
+    computerInUseBy(userId),
+    readComputerControl(userId),
+  ])
+  return { inUseBy, control }
 }
 
 export async function getChatTurnStatus(userId: string, chatId: string) {
   await ownedChat(userId, chatId)
-  // The bot using the account's computer right now, if any
-  const inUseBy = await computerInUseBy(userId)
+  // The bot using the account's computer right now, if any. `control` is
+  // additive: installed builds keep reading `inUseBy` and ignore it.
+  const [inUseBy, control] = await Promise.all([
+    computerInUseBy(userId),
+    readComputerControl(userId),
+  ])
 
   let runId: string | null | undefined
   try {
@@ -205,13 +234,136 @@ export async function getChatTurnStatus(userId: string, chatId: string) {
   } catch (error) {
     // No session yet: the first message will start one
     if (error instanceof TriggerApiError && error.status === 404)
-      return { state: chatTurnState(undefined), inUseBy }
+      return { state: chatTurnState(undefined), inUseBy, control }
     throw error
   }
-  if (!runId) return { state: chatTurnState(undefined), inUseBy }
+  if (!runId) return { state: chatTurnState(undefined), inUseBy, control }
 
   const run = await runs.retrieve(runId)
-  return { state: chatTurnState(run.status), runId, inUseBy }
+  return { state: chatTurnState(run.status), runId, inUseBy, control }
+}
+
+// Whether the account computer exists, and whether it is paused or running.
+// Sandbox.getInfo does not create or resume. Opening this does not spend time.
+export async function getComputerStatus(userId: string, chatId: string) {
+  await ownedChat(userId, chatId)
+  const [inUseBy, control, sandboxId] = await Promise.all([
+    computerInUseBy(userId),
+    readComputerControl(userId),
+    accountComputerId(userId),
+  ])
+  if (!sandboxId)
+    return { state: "none" as const, missing: false, inUseBy, control }
+  try {
+    const info = await getComputerInfo(sandboxId)
+    return {
+      state:
+        info.state === "running" ? ("running" as const) : ("paused" as const),
+      missing: false,
+      inUseBy,
+      control,
+    }
+  } catch (error) {
+    if (error instanceof SandboxMissingError)
+      return { state: "paused" as const, missing: true, inUseBy, control }
+    throw error
+  }
+}
+
+// runs.cancel stops that run. It does not close the chat session, trim its
+// stream, or delete the Neon transcript. Those steps belong to eraseChatSession
+// (lib/trigger-session-erasure.ts). If cancel fails, the lease swap still
+// blocks computer tools.
+async function cancelAgentRun(runId: string) {
+  try {
+    await runs.cancel(runId)
+  } catch (cause) {
+    if (cause instanceof TriggerApiError && (cause.status ?? 500) < 500) return
+    throw cause
+  }
+}
+
+export async function setComputerControl(
+  userId: string,
+  chatId: string,
+  action: ComputerControlAction,
+  deps: {
+    signal?: AbortSignal
+    viewerId?: string
+    leaseId?: string
+    cancelRun?: (runId: string) => Promise<void>
+    postMessage?: typeof postChatMessage
+  } = {}
+): Promise<ComputerControlResult> {
+  await ownedChat(userId, chatId)
+  const {
+    action: chosen,
+    viewerId,
+    leaseId,
+  } = computerControlActionSchema.parse({
+    action,
+    viewerId: deps.viewerId,
+    leaseId: deps.leaseId,
+  })
+  if (chosen === "take") {
+    const viewer = liveDesktopViewer(viewerId, userId, chatId)
+    if (
+      !viewer?.isLive() ||
+      deps.signal?.aborted ||
+      (viewer.confirm && !(await viewer.confirm(deps.signal)))
+    )
+      throw new Error(COMPUTER_CONTROL_INTERRUPTED)
+    const taken = await takeHumanComputerLease(
+      userId,
+      chatId,
+      undefined,
+      deps.signal,
+      viewer.isLive,
+      leaseId
+    )
+    if (taken.replacedRunId)
+      await (deps.cancelRun ?? cancelAgentRun)(taken.replacedRunId).catch(
+        (error: unknown) => {
+          Sentry.captureException(error, {
+            extra: { chatId, runId: taken.replacedRunId },
+          })
+        }
+      )
+    return { control: taken.control }
+  }
+  if (!leaseId) return { control: await readComputerControl(userId) }
+  if (chosen === "release") {
+    endDesktopViewerControl(viewerId, userId, chatId)
+    // Idle or interrupted. A resume already in flight keeps its key.
+    await releaseHumanComputerLease(userId, ["idle", "interrupted"], leaseId)
+    return { control: await readComputerControl(userId) }
+  }
+  const claimed = await claimHumanResume(userId, undefined, leaseId)
+  if (claimed) {
+    // Free the computer before the message. A resuming lease is still a
+    // human lease, and the bot's first computer call would stop if it saw one.
+    if (!(await releaseComputerLease(userId, claimed.resumingKey)))
+      return { control: await readComputerControl(userId) }
+    let inputSeq: number | undefined
+    try {
+      const dispatched = await (deps.postMessage ?? postChatMessage)(
+        claimed.chatId,
+        { id: claimed.messageId, text: RESUME_TASK_TEXT },
+        { botId: claimed.botId ?? undefined, once: true }
+      )
+      inputSeq = dispatched?.inputSeq
+    } catch (error) {
+      await restoreHumanResume(userId, claimed).catch((restoreError: unknown) =>
+        Sentry.captureException(restoreError, { extra: { chatId } })
+      )
+      throw error
+    }
+    return {
+      control: await readComputerControl(userId),
+      resumed: { chatId: claimed.chatId, inputSeq },
+    }
+  }
+  return { control: await readComputerControl(userId) }
 }
 
 // The chat a delegated chat came from, when both are this user's. A source
@@ -249,6 +401,7 @@ export async function loadTranscript(userId: string, chatId: string) {
 export async function getDesktopUrl(caller: Caller, chatId: string) {
   // Any chat of the person's shows the account's one computer
   const chat = await ownedChat(caller.userId, chatId)
+  if (pendingDesktopPause(chat.userId)) throw new Error(SANDBOX_BUSY_ERROR)
 
   // Showing the desktop starts the sandbox
   const usage = await getUsage(chat.userId)
@@ -275,6 +428,7 @@ export async function getDesktopUrl(caller: Caller, chatId: string) {
     missing: false as const,
     url: `/api/chats/${encodeURIComponent(chatId)}/desktop`,
     inUseBy: await computerInUseBy(chat.userId),
+    control: await readComputerControl(chat.userId),
   }
 }
 
@@ -295,7 +449,7 @@ export async function resetDesktop(caller: Caller, chatId: string) {
 // Pauses the computer for every bot of the account
 export async function pauseDesktop(userId: string, chatId: string) {
   await ownedChat(userId, chatId)
-  await pauseAccountComputer(userId)
+  await pauseDesktopStreams(userId, () => pauseAccountComputer(userId))
 }
 
 // A client retry with the same requestId returns the chat already made

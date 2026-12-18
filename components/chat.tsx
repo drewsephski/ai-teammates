@@ -88,6 +88,7 @@ import { useSignedInAction } from "@/hooks/use-signed-in-action"
 import { resumeAfterWake } from "@/hooks/app-connection-channel"
 import { useResumeChatStream } from "@/hooks/use-resume-chat-stream"
 import { useApprovalConfirmation } from "@/hooks/use-approval-confirmation"
+import { useComputerResumeConfirmation } from "@/components/computer-resume-provider"
 import { navigationChatTransport } from "@/lib/chat-transport"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
 import type { chatAgent } from "@/trigger/chat"
@@ -430,6 +431,7 @@ function ChatMessages({
         description: "Refresh the page to see its reply.",
       }),
   })
+  useComputerResumeConfirmation(chatId, confirmApproval)
   const followUps =
     status === "ready" && !pendingQuestion && !pendingSecret && !setupStopped
       ? latestFollowUps(visibleMessages)
@@ -505,6 +507,14 @@ function ChatMessages({
     }
     sendMessage({ text: answer, metadata }, { metadata })
   }
+  async function answerComputerQuestion(
+    questionId: string,
+    answer: string,
+    mentions?: BotMention[]
+  ) {
+    if (desktop && !(await desktop.finishLogin(questionId))) return false
+    return answerQuestion(questionId, answer, mentions)
+  }
   function stop() {
     setCompletion(undefined)
     setSetupStopped(true)
@@ -525,6 +535,15 @@ function ChatMessages({
     setCompletion(undefined)
     setSetupStopped(false)
     if (pendingQuestion?.type === "tool-askUser") {
+      if (
+        pendingQuestion.state === "output-available" &&
+        pendingQuestion.output.computerLogin
+      )
+        return answerComputerQuestion(
+          pendingQuestion.toolCallId,
+          message.text,
+          mentions
+        )
       return answerQuestion(pendingQuestion.toolCallId, message.text, mentions)
     }
     // A message instead of the key closes its card; the bot reads it and moves on
@@ -620,7 +639,11 @@ function ChatMessages({
                           pendingQuestion.toolCallId === part.toolCallId
                         }
                         busy={busy}
-                        onOpenComputer={desktop?.openForLogin}
+                        onOpenComputer={
+                          desktop
+                            ? () => desktop.openForLogin(part.toolCallId)
+                            : undefined
+                        }
                         chatId={chatId}
                         botName={author?.name}
                         assistantCount={
@@ -655,7 +678,11 @@ function ChatMessages({
                           selectedBot?.id
                         }
                         onAnswer={(answer) => {
-                          if (part.output.computerLogin) desktop?.close()
+                          if (part.output.computerLogin)
+                            return answerComputerQuestion(
+                              part.toolCallId,
+                              answer
+                            )
                           return answerQuestion(part.toolCallId, answer)
                         }}
                         onDismiss={() =>

@@ -140,7 +140,7 @@ test("a once message is not posted again to a session that already has it", asyn
     }
   )
   assert.equal(again.appends.length, 0)
-  assert.deepEqual(again.result, { publicAccessToken: "pat_1" })
+  assert.deepEqual(again.result, { inputSeq: 3, publicAccessToken: "pat_1" })
 
   // An earlier attempt created the session but never appended
   const retry = await post(

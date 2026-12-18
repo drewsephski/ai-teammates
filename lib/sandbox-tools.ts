@@ -5,7 +5,12 @@ import { tool, type InferUITools, type UIMessage } from "ai"
 import { z } from "zod"
 
 import { computerShell, withComputer, runSandboxCommand } from "@/lib/e2b"
-import { isComputerBusy, type ComputerBusy } from "@/lib/computer-lease-policy"
+import {
+  busyResult,
+  computerBusyModelText,
+  isComputerBusy,
+  type ComputerBusy,
+} from "@/lib/computer-lease-policy"
 import { shellPath } from "@/lib/computer-shell"
 import {
   buildScreenSnapshot,
@@ -134,7 +139,7 @@ function screenshotToModelOutput({ output }: { output: Screenshot }) {
   if (isComputerBusy(output))
     return {
       type: "text" as const,
-      value: `The computer is busy: ${output.heldBy} is using it. Don't retry in a loop.`,
+      value: computerBusyModelText(output.heldBy),
     }
   return {
     type: "content" as const,
@@ -154,8 +159,9 @@ function screenshotToModelOutput({ output }: { output: Screenshot }) {
 
 // Runs the browser and the screen reader on the computer as the desktop's
 // user, the way the page module expects
-function pageExec(sandbox: Sandbox): PageExec {
+function pageExec(sandbox: Sandbox, signal?: AbortSignal): PageExec {
   return async (command, options = {}) => {
+    if (signal?.aborted) return { stdout: "", exitCode: 1 }
     if (options.background) {
       const handle = await sandbox.commands.run(command, {
         background: true,
@@ -169,7 +175,7 @@ function pageExec(sandbox: Sandbox): PageExec {
       command,
       undefined,
       options.timeoutMs ?? 20_000,
-      undefined,
+      signal,
       options.envs
     )
     return { stdout: result.stdout, exitCode: result.exitCode }
@@ -193,6 +199,10 @@ export function createSandboxTools(
     // Runs when a computer call ends, so the lease counts from the last call
     // finishing rather than starting
     afterCall?: () => Promise<unknown> | unknown
+    // False once a person has taken the computer, or the read failed. Checked
+    // again before a gesture and, for a long command, until it finishes.
+    stillHeld?: () => Promise<boolean>
+    holdPollMs?: number
     // The person's saved API keys (lib/user-secrets.ts). Read on every call,
     // so a key saved mid-chat works, set as environment variables in bash and
     // redacted from what the model reads
@@ -200,6 +210,36 @@ export function createSandboxTools(
   } = {}
 ) {
   const secretEnv = async () => (await options.secretEnv?.()) ?? {}
+
+  async function held() {
+    if (!options.stillHeld) return true
+    try {
+      return await options.stillHeld()
+    } catch {
+      return false
+    }
+  }
+
+  // Aborts when the lease is no longer this turn's, and when the caller aborts.
+  function leaseAbort(parent?: AbortSignal) {
+    if (!options.stillHeld) return { signal: parent, stop() {} }
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    if (parent?.aborted) abort()
+    else parent?.addEventListener("abort", abort)
+    const timer = setInterval(() => {
+      void held().then((ok) => {
+        if (!ok) abort()
+      })
+    }, options.holdPollMs ?? 400)
+    return {
+      signal: controller.signal,
+      stop() {
+        clearInterval(timer)
+        parent?.removeEventListener("abort", abort)
+      },
+    }
+  }
 
   // The latest readScreen in this turn: refs point into it
   let reading: ScreenSnapshot | undefined
@@ -257,9 +297,10 @@ export function createSandboxTools(
   // parallel, so a short call's renewal must not cut a long command's lease.
   const inFlight: number[] = []
   async function runInSandbox<T>(
-    operation: (sandbox: Sandbox) => Promise<T>,
+    operation: (sandbox: Sandbox, signal?: AbortSignal) => Promise<T>,
     leaseMs?: number,
-    holdMs = 0
+    holdMs = 0,
+    parentSignal?: AbortSignal
   ): Promise<T> {
     const now = Date.now()
     const until = now + holdMs
@@ -270,9 +311,21 @@ export function createSandboxTools(
       // Busy is kept out of the declared output types, so every renderer of a
       // tool part checks for it with isComputerBusy before reading an output
       if (typeof computer !== "string") return computer as unknown as T
+      // Takeover can land after the lease was acquired and before the call.
+      if (!(await held())) return busyResult("you") as unknown as T
+      const watch = leaseAbort(parentSignal)
       try {
-        return await withComputer(computer, operation, leaseMs)
+        return await withComputer(
+          computer,
+          async (sandbox) => {
+            if (watch.signal?.aborted || !(await held()))
+              return busyResult("you") as unknown as T
+            return operation(sandbox, watch.signal)
+          },
+          leaseMs
+        )
       } finally {
+        watch.stop()
         await Promise.resolve(options.afterCall?.()).catch(() => {})
       }
     } finally {
@@ -289,12 +342,21 @@ export function createSandboxTools(
     context: { toolCallId: string; abortSignal?: AbortSignal },
     run: () => Promise<T>
   ) {
+    if (!(await held())) return busyResult("you") as T
     const { claimed, verdict } = gestureNeedsCheck(gesture)
       ? await gate.gesture(sandbox, gesture, approval, {
           toolCallId: context.toolCallId,
           signal: context.abortSignal,
         })
       : {}
+    if (!(await held())) {
+      if (claimed)
+        await gate.complete(claimed, {
+          ok: false,
+          result: { gesture, error: "The person took the computer." },
+        })
+      return busyResult("you") as T
+    }
     try {
       const result = await run()
       if (claimed)
@@ -341,22 +403,33 @@ export function createSandboxTools(
         if (!approvalId && shellCommandRisk(command))
           await gate.shell(command, undefined)
         return runInSandbox(
-          async (sandbox) => {
+          async (sandbox, signal) => {
             // Spent only once this turn has the computer, so a busy computer
             // never burns an approval
             const { claimed } = approvalId
               ? await gate.shell(command, approvalId)
               : {}
+            if (!(await held())) {
+              if (claimed)
+                await gate.complete(claimed, {
+                  ok: false,
+                  result: { command, error: "The person took the computer." },
+                })
+              return busyResult("you") as unknown as {
+                exitCode: number
+                output: string
+              }
+            }
             try {
               const shell = await computerShell(sandbox)
               const envs = await secretEnv()
-              // Stop kills the command: the computer is shared with other bots
+              // Stop, or the person taking the computer, kills the command.
               const response = await runSandboxCommand(
                 sandbox,
                 command,
                 cwd ? allowedPath(cwd, shell.home) : shell.home,
                 timeout * 1000,
-                abortSignal,
+                signal,
                 Object.keys(envs).length ? envs : undefined,
                 shell.user
               )
@@ -383,7 +456,8 @@ export function createSandboxTools(
             }
           },
           Math.max(5 * 60_000, (timeout + 30) * 1000),
-          (timeout + 30) * 1000
+          (timeout + 30) * 1000,
+          abortSignal
         )
       },
     }),
@@ -596,11 +670,11 @@ export function createSandboxTools(
       inputSchema: z.object({}),
       execute: async () =>
         runInSandbox(
-          async (sandbox) => {
+          async (sandbox, signal) => {
             const screen = await sandbox.getScreenSize()
             // A page that just opened gets a moment to finish loading
             const read = await readScreenPatiently({
-              exec: pageExec(sandbox),
+              exec: pageExec(sandbox, signal),
               screen,
             })
             return finishReading(read, screen)
@@ -701,10 +775,10 @@ export function createSandboxTools(
       }),
       execute: async ({ url }) =>
         runInSandbox(
-          async (sandbox) => {
+          async (sandbox, signal) => {
             const screen = await sandbox.getScreenSize()
             const opened = await openBrowserPage(
-              { exec: pageExec(sandbox), screen },
+              { exec: pageExec(sandbox, signal), screen },
               url
             )
             const page = opened.read

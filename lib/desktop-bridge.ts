@@ -1,5 +1,6 @@
 import { WebSocket, createWebSocketStream } from "ws"
 
+import { createRfbClientFilter } from "@/lib/rfb-client-filter"
 import {
   ComputerAllowanceSpentError,
   ComputerSessionEndedError,
@@ -61,13 +62,14 @@ export function bridgeDesktop(
   options: {
     onUpstreamClosed: () => Promise<DesktopClose | undefined>
     graceMs?: number
+    // When this returns false, key, pointer and client cut text are dropped.
+    // A rejected read is treated as false. Omitted: every client byte is
+    // forwarded, which is what older callers do.
+    allowInput?: () => boolean | Promise<boolean>
   }
 ) {
   const incoming = createWebSocketStream(viewer)
   const outgoing = createWebSocketStream(upstream)
-  incoming.pipe(outgoing, { end: false })
-  outgoing.pipe(incoming, { end: false })
-
   let finished = false
   const finish = (close?: DesktopClose) => {
     if (finished) return
@@ -89,5 +91,40 @@ export function bridgeDesktop(
     }
     finish(close)
   })
+
+  const allowInput = options.allowInput
+  if (allowInput) {
+    const filter = createRfbClientFilter()
+    const connected = () =>
+      !finished &&
+      viewer.readyState === WebSocket.OPEN &&
+      upstream.readyState === WebSocket.OPEN
+    const forward = async () => {
+      // Read only after the previous permission check and write have finished.
+      // The stream can batch buffered bytes in order and pause the viewer at
+      // its high-water mark. The gateway still owns the WebSocket close frame.
+      for await (const chunk of incoming.iterator({ destroyOnReturn: false })) {
+        if (!connected()) return
+        let allow = false
+        try {
+          allow = await allowInput()
+        } catch {
+          // A failed lease read still lets the viewer receive the picture.
+        }
+        if (!connected()) return
+        const filtered = filter.push(chunk, allow)
+        if (filtered.length) {
+          await new Promise<void>((resolve, reject) => {
+            outgoing.write(filtered, (error) => {
+              if (error) reject(error)
+              else resolve()
+            })
+          })
+        }
+      }
+    }
+    void forward().catch(() => finish())
+  } else incoming.pipe(outgoing, { end: false })
+  outgoing.pipe(incoming, { end: false })
   return { close: finish }
 }

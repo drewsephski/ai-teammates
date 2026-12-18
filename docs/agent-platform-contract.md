@@ -216,6 +216,20 @@ The web's `connectApp` server action takes the same optional `{ chatId, question
 
 Any desktop route, and account deletion, may return 409 `conflict` "The computer is busy with another operation. Try again shortly." while a long command runs on the shared computer (it was a 500 before). Retry after a moment.
 
+### Computer control (additive)
+
+Installed builds keep calling `POST /api/v1/chats/:chatId/desktop`, which still provisions. New builds read status first and start only from that POST.
+
+`GET /api/v1/chats/:chatId/computer` returns `{ computer: { state: "none" | "paused" | "running", missing, inUseBy, control } }`. It does not create or resume a computer. `state: "none"` means no computer row.
+
+`control` is `{ owner: "you" | "bot" | "none", chatId, botId, name, resumeAvailable }`. It is also added next to `inUseBy` on `GET /status`, `GET /computer`, and the desktop POST when a stream is returned. `inUseBy` stays a bot, or null when the person holds the computer, so older apps do not show a person as a bot.
+
+`POST /api/v1/chats/:chatId/desktop` also returns a `viewerId` alongside the same ticket URL. `POST /api/v1/chats/:chatId/computer/control` returns `{ control }`. Send `{ action: "take", viewerId }` after the current viewer connects. The API and gateway share the live viewer in the custom server process. A different viewer does not grant control. A closed or missing requesting viewer receives a 409.
+
+Send the reported `control.leaseId` with `release` or `resume`. An ordinary sign-in viewer can supply its own unique `leaseId` with `take` to hand back that same lease if the response is lost. When finishing sign-in, include the original `viewerId` with `release` to invalidate that viewer's pending take. Handback gives up control without posting a message. An interrupted task can still show Resume while the computer is free, until another task uses it. Resume clears the matching handoff before posting to the original chat and bot. Retries use the same message ID. If the post fails, the task can be retried while the computer is still free.
+
+A successful Resume adds `resumed: { chatId, inputSeq? }` to the response. The chat ID identifies the original interrupted conversation, which may differ from the desktop's chat. Clients use its input cursor to follow the reply without sending another message. Older clients can ignore this field.
+
 ### Phase 3: approvals
 
 `GET /api/v1/approvals` and `GET /api/v1/approvals/:id`: each approval gains:
@@ -254,7 +268,7 @@ Push for a computer approval uses the existing `approval` category and `data.app
 `GET /api/v1/usage` is unchanged in shape. The free plan's `limits.sandbox` is `300` seconds, one-time, like the free AI allowance. App copy that says the free plan has no computer must change.
 
 - Desktop routes work on the free plan while seconds remain, in any owned chat. With none left they return 429 `usage_limit` ("Your free computer time is used up. …").
-- The desktop socket may close with code `4429` (reason `usage_limit`): the time ran out while viewing. Code `4410` (`session_ended`): the session was paused, rotated or replaced; fetch a new ticket to reconnect.
+- The desktop socket may close with `4429` (`usage_limit`) when time runs out, or `4410` (`session_ended`) when a session ends or rotates. A manual pause closes every account viewer with `4411` (`computer_paused`). Wait for an explicit Resume before opening another stream.
 - E2B capacity errors return 503 `upstream` "Computers are busy right now. Try again in a few minutes."
 - A free computer unused for 30 days is deleted with its files.
 

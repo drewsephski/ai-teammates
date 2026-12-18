@@ -1,4 +1,10 @@
-import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto"
+import {
+  createHash,
+  createHmac,
+  hkdfSync,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto"
 import { z } from "zod"
 
 // A desktop ticket lets one WebSocket upgrade open one chat's computer. The
@@ -26,6 +32,12 @@ function ticketKey(secret: string) {
 const sign = (key: Buffer, body: string) =>
   createHmac("sha256", key).update(body).digest("base64url")
 
+// Correlates the control request with the socket without sending the ticket
+// itself back as part of that request. The ticket format stays unchanged.
+export function desktopViewerId(ticket: string) {
+  return createHash("sha256").update(ticket).digest("base64url")
+}
+
 export function createDesktopTicket(
   { userId, chatId }: { userId: string; chatId: string },
   secret: string,
@@ -39,9 +51,11 @@ export function createDesktopTicket(
       n: randomBytes(16).toString("base64url"),
     })
   ).toString("base64url")
+  const ticket = `${body}.${sign(ticketKey(secret), body)}`
   return {
-    ticket: `${body}.${sign(ticketKey(secret), body)}`,
+    ticket,
     expiresAt: now + DESKTOP_TICKET_TTL_MS,
+    viewerId: desktopViewerId(ticket),
   }
 }
 

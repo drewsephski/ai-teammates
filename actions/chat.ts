@@ -5,6 +5,8 @@ import type { ChatStartSessionParams } from "@trigger.dev/sdk/ai"
 import { revalidatePath } from "next/cache"
 
 import type { GroupChatInsert } from "@/db/schema"
+import { COMPUTER_CONTROL_INTERRUPTED } from "@/lib/computer-control-policy"
+import { createDesktopTicket } from "@/lib/desktop-ticket"
 import {
   COMPUTER_TIME_USED_UP_ERRORS,
   COMPUTERS_BUSY_ERROR,
@@ -65,8 +67,11 @@ function desktopFailure(error: unknown): DesktopFailure | undefined {
     }
   if (message === COMPUTERS_BUSY_ERROR || isProviderCapacityError(error))
     return { ok: false, reason: "capacity", message: COMPUTERS_BUSY_ERROR }
-  if (message === SANDBOX_BUSY_ERROR)
-    return { ok: false, reason: "busy", message: SANDBOX_BUSY_ERROR }
+  if (
+    message === SANDBOX_BUSY_ERROR ||
+    message === COMPUTER_CONTROL_INTERRUPTED
+  )
+    return { ok: false, reason: "busy", message }
 }
 
 async function desktopOutcome<T extends object>(run: () => Promise<T>) {
@@ -81,7 +86,34 @@ async function desktopOutcome<T extends object>(run: () => Promise<T>) {
 
 export async function getDesktopUrl(chatId: string) {
   const who = await caller()
-  return desktopOutcome(() => service.getDesktopUrl(who, chatId))
+  return desktopOutcome(async () => {
+    const desktop = await service.getDesktopUrl(who, chatId)
+    if (desktop.missing) return desktop
+    const { ticket, viewerId } = createDesktopTicket(
+      { userId: who.userId, chatId },
+      process.env.CLERK_SECRET_KEY ?? ""
+    )
+    return { ...desktop, viewerId, url: `${desktop.url}?ticket=${ticket}` }
+  })
+}
+
+export async function getComputerStatus(chatId: string) {
+  const { userId } = await caller()
+  return desktopOutcome(() => service.getComputerStatus(userId, chatId))
+}
+
+export async function setComputerControl(
+  chatId: string,
+  action: "take" | "release" | "resume",
+  request?: { viewerId?: string; leaseId?: string }
+) {
+  const { userId } = await caller()
+  return desktopOutcome(() =>
+    service.setComputerControl(userId, chatId, action, {
+      viewerId: request?.viewerId,
+      leaseId: request?.leaseId,
+    })
+  )
 }
 
 export async function getComputerInUse(chatId: string) {

@@ -849,3 +849,153 @@ test("#34: a lease whose run died is released at once, and a free computer pause
   await computer.releaseComputerLease(free, "ai:run_next:0")
   await computer.releaseComputerLease(live, `ai:run_${live}:0`)
 })
+
+test("a person's lease is not a bot, and a bot cannot wait it out", async () => {
+  const user = "user_human"
+  await db.insert(schema.bots).values({
+    id: "bot_user_human",
+    userId: user,
+    name: "Bot",
+    job: "Helps",
+  })
+  await db.insert(schema.chats).values({
+    id: "chat_human",
+    userId: user,
+    kind: "direct",
+  })
+  await assert.rejects(
+    computer.takeHumanComputerLease(user, "chat_human"),
+    /not been provisioned/
+  )
+  const { provider, calls } = fakeProvider()
+  await computer.ensureAccountComputer(user, provider)
+  const taken = await computer.takeHumanComputerLease(user, "chat_human")
+  assert.equal(taken.replacedRunId, null)
+  assert.equal(taken.control.owner, "you")
+  assert.equal(await computer.computerInUseBy(user), null)
+
+  const sleeps: number[] = []
+  const busy = await computer.acquireComputerLease(
+    user,
+    { runKey: "ai:run_human:1", botId: "bot_user_human", chatId: "chat_human" },
+    {
+      waitMs: 60_000,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      },
+    }
+  )
+  assert.equal(busy.ok, false)
+  if (!busy.ok) assert.equal(busy.heldBy.name, "you")
+  assert.equal(sleeps.length, 0)
+
+  await computer.releaseHumanComputerLease(user)
+  assert.equal((await computer.readComputerControl(user)).owner, "none")
+  await computer.acquireComputerLease(
+    user,
+    {
+      runKey: "ai:run_agent:2",
+      botId: "bot_user_human",
+      chatId: "chat_human",
+    },
+    { waitMs: 0 }
+  )
+  // A request cancelled before committing cannot replace the active bot lease.
+  const viewer = new AbortController()
+  const takeover = computer.takeHumanComputerLease(
+    user,
+    "chat_human",
+    undefined,
+    viewer.signal
+  )
+  viewer.abort()
+  await assert.rejects(takeover, /Open the computer before taking control/)
+  assert.equal(await computer.computerLeaseHeld(user, "ai:run_agent:2"), true)
+  const swapped = await computer.takeHumanComputerLease(user, "chat_human")
+  assert.equal(swapped.replacedRunId, "run_agent")
+  assert.equal(swapped.control.resumeAvailable, true)
+  // Releasing the old key no longer matches, so the person keeps the computer.
+  await computer.releaseComputerLease(user, "ai:run_agent:2")
+  assert.equal((await computer.readComputerControl(user)).owner, "you")
+  const kept = await computer.takeHumanComputerLease(user, "chat_human")
+  assert.equal(kept.replacedRunId, null)
+  assert.equal(kept.control.resumeAvailable, true)
+
+  calls.length = 0
+  assert.deepEqual(
+    await computer.pauseComputerIfLowAllowance(user, {
+      provider,
+      meter: async () => true,
+      remainingSeconds: async () => 0,
+      thresholdSeconds: Infinity,
+    }),
+    { paused: false, remainingSeconds: null }
+  )
+  assert.deepEqual(calls, [])
+  await computer.releaseHumanComputerLease(user, ["idle", "interrupted"])
+})
+
+test("resume is claimed once, keeps the bot, and a failed post can be retried", async () => {
+  const user = "user_resume"
+  await db.insert(schema.bots).values({
+    id: "bot_user_resume",
+    userId: user,
+    name: "Bot",
+    job: "Helps",
+  })
+  await db.insert(schema.chats).values({
+    id: "chat_resume",
+    userId: user,
+    kind: "direct",
+  })
+  const { provider } = fakeProvider()
+  await computer.ensureAccountComputer(user, provider)
+  await computer.acquireComputerLease(
+    user,
+    {
+      runKey: "ai:run_resume:1",
+      botId: "bot_user_resume",
+      chatId: "chat_resume",
+    },
+    { waitMs: 0 }
+  )
+  await computer.takeHumanComputerLease(user, "chat_watch")
+  const [row] = await db
+    .select({ botId: schema.computers.leaseBotId })
+    .from(schema.computers)
+    .where(eq(schema.computers.userId, user))
+  assert.equal(row?.botId, "bot_user_resume")
+
+  const [first, second] = await Promise.all([
+    computer.claimHumanResume(user),
+    computer.claimHumanResume(user),
+  ])
+  assert.ok(first)
+  assert.ok(second)
+  assert.equal(first.messageId, second.messageId)
+  assert.equal(first.chatId, "chat_resume")
+  assert.equal(first.botId, "bot_user_resume")
+  assert.equal(first.resumingKey, second.resumingKey)
+
+  // The wake-up is posted only after this release, so the bot can take the
+  // computer. A failed post puts the interrupted lease back when it is free.
+  await computer.releaseComputerLease(user, first.resumingKey)
+  assert.equal((await computer.readComputerControl(user)).owner, "none")
+  assert.equal(await computer.restoreHumanResume(user, first), true)
+  const retried = await computer.claimHumanResume(user)
+  assert.equal(retried?.messageId, first.messageId)
+
+  await computer.releaseComputerLease(user, retried!.resumingKey)
+  await computer.acquireComputerLease(
+    user,
+    {
+      runKey: "ai:run_other:1",
+      botId: "bot_user_resume",
+      chatId: "chat_resume",
+    },
+    { waitMs: 0 }
+  )
+  assert.equal(await computer.restoreHumanResume(user, first), false)
+  assert.equal((await computer.computerInUseBy(user))?.botId, "bot_user_resume")
+  await computer.releaseComputerLease(user, "ai:run_other:1")
+})

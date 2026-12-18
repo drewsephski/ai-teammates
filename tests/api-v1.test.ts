@@ -384,6 +384,12 @@ test("API-level and newer service errors map to their own statuses", () => {
       "conflict",
       true,
     ],
+    [
+      new Error("Open the computer before taking control."),
+      409,
+      "conflict",
+      true,
+    ],
     [new Error("Teammate not found"), 404, "not_found", true],
     // Already reported to Sentry by the service, and worded for the person
     [new Error("Couldn't load apps. Please try again."), 502, "upstream", true],
@@ -480,6 +486,7 @@ test("routine and approval errors map to stable codes", async () => {
       409,
       "conflict",
     ],
+    ["Your computer has not been provisioned yet.", 409, "conflict"],
   ] as const) {
     const response = apiErrorResponse(new Error(message))
     assert.deepEqual(

@@ -18,9 +18,9 @@ async function defaultContentKey(chatId: string) {
   return ensureChatContentKey(chatId)
 }
 
-// Whether the session's input stream already holds a record appended with
-// this part ID. The drain endpoint pages oldest first.
-async function inputHasPart(
+// Find the cursor for a record already appended with this part ID.
+// The drain endpoint pages oldest first.
+async function inputPartSequence(
   chatId: string,
   partId: string,
   fetchImpl: typeof fetch
@@ -40,11 +40,12 @@ async function inputHasPart(
     const { records } = (await response.json()) as {
       records: { id?: string; seqNum: number }[]
     }
-    if (records.some((record) => record.id === partId)) return true
-    if (records.length === 0) return false
+    const existing = records.find((record) => record.id === partId)
+    if (existing) return existing.seqNum
+    if (records.length === 0) return undefined
     after = records.at(-1)!.seqNum
   }
-  return false
+  return undefined
 }
 
 // Posts a user-role message into a chat from the server, as if sent from the
@@ -96,12 +97,10 @@ export async function postChatMessage(
   })) as { isCached?: boolean; publicAccessToken?: string } | undefined
   const publicAccessToken = started?.publicAccessToken
 
-  if (
-    options.once &&
-    started?.isCached &&
-    (await inputHasPart(chatId, message.id, fetchImpl))
-  )
-    return { publicAccessToken }
+  if (options.once && started?.isCached) {
+    const inputSeq = await inputPartSequence(chatId, message.id, fetchImpl)
+    if (inputSeq !== undefined) return { inputSeq, publicAccessToken }
+  }
 
   const key = await (options.contentKey ?? defaultContentKey)(chatId)
   if (!key) throw new Error("Chat not found")

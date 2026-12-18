@@ -3,6 +3,7 @@ import { auth } from "@clerk/nextjs/server"
 
 import { AppSidebar } from "@/components/app-sidebar"
 import { SessionKeeper } from "@/components/session-keeper"
+import { ComputerResumeProvider } from "@/components/computer-resume-provider"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { readSidebarWidth } from "@/lib/sidebar-width"
@@ -13,7 +14,7 @@ export default async function DashboardLayout({
   children: React.ReactNode
 }>) {
   // The sidebar loads the user's chats, so signed-out visitors go to sign-in first
-  await auth.protect()
+  const { sessionId } = await auth.protect()
 
   // SidebarProvider writes this cookie on every toggle
   const cookieStore = await cookies()
@@ -29,7 +30,11 @@ export default async function DashboardLayout({
       <SessionKeeper />
       <AppSidebar />
       <SidebarInset className="h-svh min-w-0 overflow-hidden bg-card">
-        <ScrollArea className="h-full">{children}</ScrollArea>
+        <ScrollArea className="h-full">
+          <ComputerResumeProvider key={sessionId}>
+            {children}
+          </ComputerResumeProvider>
+        </ScrollArea>
       </SidebarInset>
     </SidebarProvider>
   )
