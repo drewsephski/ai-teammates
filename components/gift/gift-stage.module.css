@@ -4,14 +4,13 @@
   --muted: #debfbd;
   --lift: cubic-bezier(0.23, 1, 0.32, 1);
   --box: min(76vw, 40svh, 380px);
-  position: relative;
+  --head: clamp(58px, 10svh, 100px);
+  --room: calc(100dvh - var(--head));
   isolation: isolate;
-  display: grid;
-  grid-template-rows: auto 1fr;
-  justify-items: center;
-  min-height: 100svh;
-  overflow: clip;
-  padding: clamp(24px, 5svh, 54px) 18px;
+  min-height: 100dvh;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding-inline: 18px;
   color: var(--ivory);
   background:
     radial-gradient(ellipse 32rem 26rem at 50% 53%, #8e352a7a, transparent),
@@ -31,6 +30,7 @@
 }
 
 .brand {
+  height: var(--head);
   font-size: 22px;
   letter-spacing: -0.055em;
   font-weight: 650;
@@ -50,15 +50,31 @@
 }
 
 .stage {
+  position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   width: min(100%, 420px);
-  padding-block: 28px clamp(28px, 8svh, 82px);
+  margin-inline: auto;
+  min-height: var(--room);
 }
 .wrapped,
 .reveal {
-  grid-area: 1 / 1;
   width: 100%;
+  min-width: 0;
+  padding-block: 12px clamp(18px, 5svh, 54px);
+}
+.wrapped {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: var(--room);
+}
+/* Keep the box anchored in the viewport as a long letter takes over the layout. */
+.scene[data-open="true"] .wrapped {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
 }
 .scene h1 {
   font-size: clamp(43px, min(13vw, 8svh), 76px);
@@ -83,6 +99,8 @@
 .unwrap {
   display: grid;
   justify-items: center;
+  appearance: none;
+  max-width: 100%;
   margin: 0 auto;
   gap: clamp(24px, 5svh, 46px);
   padding-top: clamp(14px, 3svh, 36px);
@@ -101,6 +119,7 @@
   gap: 10px;
   padding: 0 30px;
   min-height: 54px;
+  white-space: nowrap;
   font-size: 17px;
   font-weight: 580;
   background: var(--ivory);
@@ -115,7 +134,7 @@
   display: block;
   position: relative;
   width: var(--box);
-  aspect-ratio: 1;
+  height: var(--box);
 }
 .box::before,
 .box::after,
@@ -129,15 +148,27 @@
   inset: 87% 0 -5%;
   background: radial-gradient(ellipse, #120314d9, transparent 70%);
 }
+/* The complete parcel and all moving parts share a single image request.
+   The first frame is flattened so a partial download cannot show a floating lid. */
+.box > :is(.parcel, .back, .front, .lid) {
+  background-image: url("/gift/present.webp");
+  background-repeat: no-repeat;
+  background-size: 400% 100%;
+}
+.back,
+.front,
+.lid {
+  opacity: 0;
+}
 .back {
-  background-image: url("/gift/back.webp");
+  background-position: 33.333333% 0;
 }
 .front {
-  background-image: url("/gift/front.webp");
+  background-position: 66.666667% 0;
   z-index: 4;
 }
 .lid {
-  background-image: url("/gift/lid.webp");
+  background-position: 100% 0;
   z-index: 5;
 }
 .light {
@@ -216,12 +247,15 @@
   font-size: clamp(17px, 4.6vw, 21px);
   line-height: 1.43;
 }
+.note blockquote {
+  white-space: pre-wrap;
+}
 .note figcaption {
   margin-top: 10px;
   font-style: italic;
   color: #833528;
 }
-.actions p {
+.disclaimer {
   font-size: 14px;
   padding: 20px 0 15px;
   color: var(--muted);
@@ -272,17 +306,33 @@
     font-size: 16px;
   }
 }
-@media (max-height: 720px) {
-  .stage {
-    padding-block: 20px 0;
-  }
+@media (max-height: 620px) {
   .scene {
-    padding-block: 18px;
+    --head: 48px;
+  }
+  .crew > div {
+    width: min(23vw, 12svh);
+  }
+  .note {
+    padding: 15px 17px;
+    font-size: 16px;
+  }
+  .downloads a {
+    min-height: 56px;
+  }
+  .links {
+    margin-top: 4px;
+  }
+}
+@media (max-height: 720px) {
+  .wrapped,
+  .reveal {
+    padding-block: 8px 14px;
   }
   .reveal h1 {
     padding-bottom: 15px;
   }
-  .actions p {
+  .disclaimer {
     padding: 14px 0 12px;
   }
 }
@@ -311,7 +361,7 @@
 .scene[data-open="true"] .box::after {
   opacity: 0;
 }
-.scene[data-open="true"] .box > :is(.back, .front, .lid),
+.scene[data-open="true"] .parcel,
 .scene[data-open="true"] .box::before {
   opacity: 0;
 }
@@ -329,10 +379,10 @@
   .scene[data-open="false"] .box::after {
     animation: glimmer 2.4s ease-in-out 2 alternate;
   }
-  .scene[data-open="true"] :is(.front, .back) {
+  .scene[data-opening="true"] :is(.front, .back) {
     animation: release 1100ms both;
   }
-  .scene[data-open="true"] .lid {
+  .scene[data-opening="true"] .lid {
     animation: lift 760ms both;
   }
   .scene[data-open="true"] .box::before {
@@ -351,24 +401,24 @@
   .burst span:nth-child(3n) i {
     animation-timing-function: var(--lift);
   }
-  .crew > div {
+  .scene[data-opening="true"] .crew > div {
     animation: emerge 800ms 320ms both;
   }
-  .crew > div:first-child {
+  .crew > div:first-child:not(:only-child) {
     --start-x: 54%;
     animation-delay: 390ms;
   }
-  .crew > div:last-child {
+  .crew > div:last-child:not(:only-child) {
     --start-x: -54%;
     animation-delay: 450ms;
   }
-  .reveal h1 {
+  .scene[data-opening="true"] .reveal h1 {
     animation: arrive 450ms 940ms var(--lift) both;
   }
-  .note {
+  .scene[data-opening="true"] .note {
     animation: arrive 450ms 1020ms var(--lift) both;
   }
-  .actions {
+  .scene[data-opening="true"] .actions {
     /* A second tap on the box must not hit a download mid-reveal. */
     animation:
       arrive 450ms 1100ms var(--lift) both,
