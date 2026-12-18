@@ -58,37 +58,100 @@
 }
 .app {
   display: grid;
+  justify-items: center;
   gap: 12px;
+  margin-top: 8px;
+}
+.app > nav {
+  width: 100%;
+}
+.page .label {
+  color: var(--gift-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 .inside {
+  display: grid;
+  gap: 6px;
   width: 100%;
-  list-style: none;
-  margin-block: 18px;
-  padding: 0;
-  font-size: 15px;
-
-  border-block: 1px solid #ffffff24;
+  margin-block: 26px 22px;
   text-align: left;
 }
-
+.inside ul {
+  display: grid;
+  list-style: none;
+  margin: 0;
+  padding: 4px 16px;
+  border: 1px solid #fff5e81f;
+  border-radius: 18px;
+  background: #fff5e80a;
+}
 .inside li {
   display: grid;
-  gap: 3px;
-  padding: 11px 0;
-  line-height: 1.45;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 12px 0;
+  font-size: 15px;
+  line-height: 1.4;
 }
-
 .inside li + li {
-  border-top: 1px solid #ffffff24;
+  border-top: 1px solid #fff5e817;
 }
-
+.inside li > div {
+  display: grid;
+  gap: 2px;
+}
 .inside strong {
   font-weight: 630;
 }
-
-.inside span {
+.inside li span {
   color: var(--gift-muted);
-  font-size: 0.875rem;
+  font-size: 14px;
+}
+.icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 10px;
+  background: #fff5e814;
+  color: #ffd29c;
+}
+.mark svg {
+  width: 24px;
+}
+.inside .routine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--gift-ink);
+}
+.routine svg {
+  flex: none;
+  color: #ffd29c;
+}
+.routine span {
+  color: inherit;
+}
+.footnote {
+  color: var(--gift-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.8;
+  text-wrap: pretty;
+}
+.footnote a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fine strong {
+  color: var(--gift-ink);
+  font-weight: 600;
 }
 
 .claim {
@@ -136,4 +199,21 @@
 .claim .wide:first-of-type {
   background: var(--gift-ink);
   color: #321420;
+}
+/* The landing's gray secondary button sits poorly on the plum backdrop. */
+.page .ghost {
+  border: 1px solid #fff5e833;
+  background: #fff5e80f;
+  color: var(--gift-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .page .ghost:hover {
+    background: #fff5e81f;
+  }
+}
+.qr {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 4px 0 6px;
 }

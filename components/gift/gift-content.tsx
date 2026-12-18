@@ -1,11 +1,18 @@
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRightIcon, CheckIcon } from "lucide-react"
+import {
+  ArrowRightIcon,
+  CalendarClockIcon,
+  CheckIcon,
+  GiftIcon,
+  SparklesIcon,
+} from "lucide-react"
 
 import { AppDownloadQr } from "@/components/app-download-qr"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import landing from "@/components/landing/bot/bot-landing.module.css"
 import { iosAppStoreUrl, type MobilePlatform } from "@/lib/app-download"
+import { parseBotAvatar } from "@/lib/bot-avatar"
 import type { GiftRoutineChoice } from "@/lib/gift-policy"
 import { describeSchedule } from "@/lib/routine-policy"
 import type { GiftPreview, ClaimGiftResult } from "@/services/gifts"
@@ -172,53 +179,69 @@ function Revealed({
       }
       focusOnMount={focusOnMount}
     >
-      <ul className={styles.inside}>
-        <li>
-          <strong>Krafty Pro for {months}</strong>
-          <span>
-            Monthly AI usage
-            {gift.computerHours > 0
-              ? ` and ${gift.computerHours} ${gift.computerHours === 1 ? "hour" : "hours"} of cloud computer time`
-              : " without cloud computer time"}
-            .
-          </span>
-        </li>
-        {gift.bots.length > 0 && (
+      <section className={styles.inside} aria-labelledby="inside-title">
+        <h2 id="inside-title" className={styles.label}>
+          What’s inside
+        </h2>
+        <ul>
+          {gift.bots.map((bot, index) => (
+            <li key={index}>
+              <BotIcon avatar={bot.avatar} />
+              <div>
+                <strong>{bot.name}</strong>
+                <span>{bot.job}</span>
+                {bot.routine && (
+                  <span className={styles.routine}>
+                    <CalendarClockIcon size={14} aria-hidden="true" />
+                    <span>
+                      {bot.routine.title} ·{" "}
+                      {bot.routine.description ??
+                        describeSchedule(bot.routine.schedule, "UTC")}
+                      {bot.routine.weeks
+                        ? ` · ${bot.routine.weeks} questions`
+                        : null}
+                    </span>
+                  </span>
+                )}
+              </div>
+            </li>
+          ))}
           <li>
-            <strong>
-              {gift.bots.length === 1
-                ? "A bot set up for you"
-                : `${gift.bots.length} bots set up for you`}
-            </strong>
-            <span>
-              {gift.bots.map((bot) => `${bot.name}, ${bot.job}`).join(" · ")}
+            <span className={styles.icon}>
+              <SparklesIcon size={16} aria-hidden="true" />
             </span>
-          </li>
-        )}
-        {hasRoutines && (
-          <li>
-            <strong>Scheduled in your device’s time zone</strong>
-            {routines.map(({ title, schedule, weeks, description }, index) => (
-              <span key={index}>
-                {title} · {description ?? describeSchedule(schedule, "UTC")}
-                {weeks && ` · ${weeks} questions`}
+            <div>
+              <strong>{months} of Krafty Pro</strong>
+              <span>
+                Each month: an AI allowance
+                {gift.computerHours > 0 &&
+                  ` and ${hours(gift.computerHours)} of cloud computer time`}
+                .
               </span>
-            ))}
-            <span>
-              Runs use your AI allowance. You can edit or pause them in
-              Activity, even after Pro ends.
-            </span>
+            </div>
           </li>
-        )}
-        <li>
-          <strong>No card needed</strong>
-          <span>Nothing renews or charges when it ends.</span>
-        </li>
-      </ul>
+          <li>
+            <span className={styles.icon}>
+              <GiftIcon size={16} aria-hidden="true" />
+            </span>
+            <div>
+              <strong>Nothing to pay</strong>
+              <span>No card needed, and it won’t renew or charge you.</span>
+            </div>
+          </li>
+        </ul>
+      </section>
       <div className={styles.claim}>
+        {hasRoutines && (
+          <p className={styles.fine}>
+            {routines.length === 1
+              ? "This routine runs on its own in your time zone and uses your AI allowance. Pause or change it anytime in Activity."
+              : "These routines run on their own in your time zone and use your AI allowance. Pause or change them anytime in Activity."}
+          </p>
+        )}
         {gift.emailHint && (
           <p className={styles.fine}>
-            This gift is for {gift.emailHint}. Use that address to claim it.
+            Sent to <strong>{gift.emailHint}</strong>. Claim it with that email.
           </p>
         )}
         {account ? (
@@ -238,7 +261,7 @@ function Revealed({
             {hasRoutines && (
               <button
                 type="button"
-                className={`${landing.secondaryButton} ${styles.wide}`}
+                className={`${landing.secondaryButton} ${styles.ghost} ${styles.wide}`}
                 onClick={() => claim(false)}
                 disabled={pending}
               >
@@ -252,25 +275,25 @@ function Revealed({
           </>
         ) : (
           <>
-            <p className={styles.fine}>
-              Use the same sign-in method here and in the app. If you use Apple,
-              choose the same Apple Account both times.
-              {gift.emailHint && " Hide My Email may use a different address."}
-            </p>
             <Link
               href={giftAuthHref("sign-up", token)}
               prefetch={false}
               className={`${landing.button} ${styles.wide}`}
             >
-              Create your account to claim
+              Create an account to claim
             </Link>
             <Link
               href={giftAuthHref("sign-in", token)}
               prefetch={false}
-              className={`${landing.secondaryButton} ${styles.wide}`}
+              className={`${landing.secondaryButton} ${styles.ghost} ${styles.wide}`}
             >
               I already have an account
             </Link>
+            <p className={styles.fine}>
+              Sign in the same way here and in the app later. With Apple, pick
+              the same Apple Account both times.
+              {gift.emailHint && " Hide My Email may show a different address."}
+            </p>
           </>
         )}
         {error && (
@@ -280,6 +303,24 @@ function Revealed({
         )}
       </div>
     </GiftLetter>
+  )
+}
+
+function hours(count: number) {
+  return `${count} ${count === 1 ? "hour" : "hours"}`
+}
+
+function BotIcon({ avatar }: { avatar: string }) {
+  const mark = parseBotAvatar(avatar)
+  return (
+    <span className={`${styles.icon} ${styles.mark}`} aria-hidden="true">
+      <BotMark
+        shape={mark?.shape ?? "blob"}
+        color={mark?.color ?? "#fafafa"}
+        compact
+        active={false}
+      />
+    </span>
   )
 }
 
@@ -296,19 +337,26 @@ function Claimed({
 }) {
   const { ended } = gift
   const web = claimed.chatId ? `/chats/${claimed.chatId}` : "/workspace"
-  const downloads = (
-    <div className={styles.app}>
-      <GiftDownloads />
-      <p className={styles.fine}>
-        Use the same sign-in method as here
-        {account?.email
-          ? ` with ${account.email}`
-          : " with the same Krafty account"}
-        .
-        {device !== "android" &&
-          " If you used Apple, choose Continue with Apple again."}
-      </p>
-    </div>
+  const justClaimed = gift.state === "available" && !ended
+  const ready =
+    gift.bots.length === 1
+      ? `${gift.bots[0].name} is ready when you are. `
+      : gift.bots.length > 1
+        ? "Your bots are ready when you are. "
+        : ""
+  const until = (
+    <time dateTime={claimed.endsAt.toISOString()}>
+      {endDate.format(claimed.endsAt)}
+    </time>
+  )
+  const continueOnWeb = (
+    <Link
+      href={web}
+      className={`${device ? `${landing.secondaryButton} ${styles.ghost}` : landing.button} ${styles.wide}`}
+    >
+      Continue on the web
+      <ArrowRightIcon size={18} aria-hidden="true" />
+    </Link>
   )
 
   return (
@@ -326,40 +374,44 @@ function Claimed({
         {ended ? "Your gift has ended." : `It’s yours, ${gift.recipientName}.`}
       </h1>
       <p className={styles.lede}>
-        {ended
-          ? "Your gifted Pro access ended on "
-          : "Your gifted Pro access ends on "}
-        <time dateTime={claimed.endsAt.toISOString()}>
-          {endDate.format(claimed.endsAt)}
-        </time>
-        .{!ended && " Your gift ends automatically."}
-        {!ended &&
-          gift.state === "available" &&
-          gift.bots.length > 0 &&
-          (gift.bots.length === 1
-            ? ` ${gift.bots[0].name} is waiting for you.`
-            : " Your bots are waiting for you.")}
+        {ended ? (
+          <>Your gifted Pro access ended on {until}.</>
+        ) : (
+          <>
+            {justClaimed && ready}
+            Krafty Pro runs until {until}, then simply ends. Nothing to cancel.
+          </>
+        )}
       </p>
-      {device === null && (
-        <AppDownloadQr
-          size={132}
-          value={iosAppStoreUrl}
-          title="QR code that opens Krafty on the App Store"
-        />
-      )}
-      {device && downloads}
-      <Link
-        href={web}
-        className={`${device ? landing.secondaryButton : landing.button} ${styles.wide}`}
-      >
-        Continue on the web
-        <ArrowRightIcon size={18} aria-hidden="true" />
-      </Link>
-      {!device && downloads}
-      <p className={styles.fine}>
-        The iPhone app is on the US App Store. The Android APK installs outside
-        Google Play.{" "}
-        <a className="underline" href="/download" rel="noreferrer">
+      {!device && continueOnWeb}
+      <div className={styles.app}>
+        <h2 className={styles.label}>
+          {device ? "Get the app" : "Or get the app on your phone"}
+        </h2>
+        {!device && (
+          <figure className={styles.qr}>
+            <AppDownloadQr
+              size={132}
+              value={iosAppStoreUrl}
+              title="QR code that opens Krafty on the App Store"
+            />
+            <figcaption className={styles.fine}>
+              Scan with your iPhone camera
+            </figcaption>
+          </figure>
+        )}
+        <GiftDownloads />
+        <p className={styles.fine}>
+          Then sign in the same way you did here
+          {account?.email ? `, with ${account.email}` : ""}.
+          {device !== "android" && " If you used Apple, choose Apple again."}
+        </p>
+      </div>
+      {device && continueOnWeb}
+      <p className={styles.footnote}>
+        iPhone app on the US App Store. The Android app installs outside Google
+        Play.{" "}
+        <a href="/download" rel="noreferrer">
           Installation help
         </a>
       </p>
