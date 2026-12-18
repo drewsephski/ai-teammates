@@ -252,6 +252,43 @@ test("only the asking bot, on its owner's account, can run an approved call, onc
   assert.equal(await approvalLib.claimApproval(A, "bot_a1", "apr_a"), undefined)
 })
 
+test("a burst of registrations shares one lookup and write, then releases the token", async (t) => {
+  const phone = { token: "ExpoPushToken[burst]", platform: "ios" as const }
+  const queries = t.mock.method(database.pool, "query")
+  const results = await Promise.all(
+    Array.from({ length: 500 }, () => devices.registerDevice(A, phone))
+  )
+  assert.ok(results.every((result) => result.registered))
+  assert.equal(queries.mock.callCount(), 2)
+  await devices.registerDevice(A, phone)
+  assert.equal(queries.mock.callCount(), 3)
+})
+
+test("concurrent device changes preserve sign-out, account and platform order", async () => {
+  const token = "ExpoPushToken[handoff]"
+  const phone = { token, platform: "ios" as const }
+  await Promise.all([
+    devices.registerDevice(A, phone),
+    devices.removeDevice(A, token),
+    devices.registerDevice(B, phone),
+    devices.registerDevice(B, { token, platform: "android" }),
+    devices.removeDevice(A, token),
+  ])
+  const lookup = () =>
+    db
+      .select()
+      .from(schema.pushDevices)
+      .where(eq(schema.pushDevices.token, token))
+  const [row] = await lookup()
+  assert.equal(row?.userId, B)
+  assert.equal(row?.platform, "android")
+  await Promise.all([
+    devices.registerDevice(B, phone),
+    devices.removeDevice(B, token),
+  ])
+  assert.deepEqual(await lookup(), [])
+})
+
 test("a push token follows the account that last signed in on the phone", async () => {
   const token = "ExponentPushToken[shared-phone]"
   await devices.registerDevice(A, { token, platform: "ios" })
