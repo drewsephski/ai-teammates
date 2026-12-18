@@ -1,3 +1,5 @@
+import { createStepAccounting } from "@/lib/step-accounting"
+import { observeModelStep } from "@/lib/model-telemetry"
 import {
   Output,
   streamText,
@@ -14,7 +16,7 @@ import {
   type ComputerGesture,
   type GuardVerdict,
 } from "@/lib/computer-approval-policy"
-import { chatModel } from "@/lib/model"
+import { chatModel, reportModelStreamError } from "@/lib/model"
 
 // The guard sees only the server's own screenshot and the gesture: never the
 // chat, the bot's summary or its reasoning, so neither the bot nor a page can
@@ -87,9 +89,11 @@ export async function checkComputerGesture({
       ],
     },
   ]
+  const accounting = createStepAccounting(onUsage)
   const result = streamText({
     model: model ?? chatModel(messages, { anthropic }),
-    system: guardInstructions,
+    instructions: guardInstructions,
+    onError: reportModelStreamError,
     messages,
     // Room for low-effort reasoning as well as the short JSON answer
     maxOutputTokens: 3000,
@@ -100,8 +104,15 @@ export async function checkComputerGesture({
       // Under the computer lock's wait, so a parallel call isn't refused
       AbortSignal.timeout(15_000),
     ]),
-    onStepEnd: async ({ usage, model }) => onUsage(usage, model.modelId),
+    onStepEnd: async (step) => {
+      observeModelStep("guard", step)
+      return accounting.record(step.usage, step.model.modelId)
+    },
   })
-  await result.text
-  return guardVerdict(guardOutputSchema.parse(await result.output))
+  // Output.object validates the JSON even when the provider stopped early.
+  const finishReason = await result.finishReason
+  accounting.assertRecorded()
+  if (finishReason !== "stop")
+    throw new Error("Computer guard did not complete")
+  return guardVerdict(await result.output)
 }

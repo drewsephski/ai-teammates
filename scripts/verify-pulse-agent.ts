@@ -425,7 +425,7 @@ scenariosLoop: for (const selectedScenario of selected) {
               : "Model/provider execution failed"
         },
         model,
-        system: [
+        instructions: [
           buildChatInstructions(bot, undefined, true, false, false, undefined, {
             paid: false,
             clock: routineClock(timezone, now),

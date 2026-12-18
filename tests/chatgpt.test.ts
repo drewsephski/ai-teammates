@@ -349,3 +349,46 @@ test("saved API keys in request bodies and key-handling frames never reach error
   )
   assert.ok(!action.includes(value))
 })
+
+test("subscription replay omits earlier screen contents but keeps the current screenshot", async () => {
+  let body = ""
+  const model = createChatGPTModel(
+    "fixture-model",
+    async () => "fixture",
+    async (_url, init) => {
+      body = String(init?.body)
+      return streamResponse(events(completed))
+    }
+  )
+  const file = (data: string) => ({
+    type: "file" as const,
+    mediaType: "image/png",
+    data: { type: "data" as const, data },
+  })
+  const screen = (toolCallId: string, data: string) => ({
+    role: "tool" as const,
+    content: [
+      {
+        type: "tool-result" as const,
+        toolCallId,
+        toolName: "viewScreen",
+        output: { type: "content" as const, value: [file(data)] },
+      },
+    ],
+  })
+  const result = await model.doStream({
+    prompt: [
+      { role: "user", content: [file("b2xk")] },
+      screen("before", "cGFzdA=="),
+      {
+        role: "user",
+        content: [{ type: "text", text: "Review the new page" }],
+      },
+      screen("now", "bmV3"),
+    ],
+  })
+  await result.stream.pipeTo(new WritableStream())
+  assert.doesNotMatch(body, /cGFzdA==|b2xk/)
+  assert.match(body, /bmV3/)
+  assert.match(body, /before/)
+})

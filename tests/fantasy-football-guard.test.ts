@@ -18,7 +18,10 @@ const output = {
   reason: "An unlocked start/sit move",
 }
 
-function modelFor(value: unknown) {
+function modelFor(
+  value: unknown,
+  finish: "stop" | "length" | "content-filter" = "stop"
+) {
   return new MockLanguageModelV4({
     doStream: {
       stream: simulateReadableStream({
@@ -28,7 +31,7 @@ function modelFor(value: unknown) {
           { type: "text-end", id: "guard" },
           {
             type: "finish",
-            finishReason: { unified: "stop", raw: "stop" },
+            finishReason: { unified: finish, raw: finish },
             usage: {
               inputTokens: {
                 total: 20,
@@ -84,6 +87,23 @@ test("the real structured guard preserves a scoped lineup verdict and accounts f
   assert.equal(model.doGenerateCalls.length, 0)
 })
 
+test("the guard rejects incomplete calls even when the JSON validates, after metering", async () => {
+  for (const finish of ["length", "content-filter"] as const) {
+    const charges: number[] = []
+    await assert.rejects(
+      checkComputerGesture({
+        ...input,
+        model: modelFor(output, finish),
+        onUsage: async (usage) => {
+          charges.push(usage.inputTokens ?? 0)
+        },
+      }),
+      /guard did not complete/
+    )
+    assert.deepEqual(charges, [20])
+  }
+})
+
 test("an unreadable address cannot authorize an automatic move", async () => {
   const verdict = await checkComputerGesture({
     ...input,
@@ -97,5 +117,18 @@ test("an unreadable address cannot authorize an automatic move", async () => {
       verdict
     ),
     false
+  )
+})
+
+test("a successful guard verdict cannot authorize a gesture if metering failed", async () => {
+  await assert.rejects(
+    checkComputerGesture({
+      ...input,
+      model: modelFor(output),
+      onUsage: async () => {
+        throw new Error("private ledger details")
+      },
+    }),
+    /^Error: Could not record model usage$/
   )
 })

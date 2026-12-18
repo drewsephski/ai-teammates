@@ -1,3 +1,5 @@
+import { createStepAccounting } from "@/lib/step-accounting"
+import { observeModelStep } from "@/lib/model-telemetry"
 import {
   hydrateChatAttachments,
   currentChatAttachmentIds,
@@ -22,7 +24,13 @@ import {
 import { isModelUnavailable, MODEL_UNAVAILABLE_ERROR } from "@/lib/chat-turn"
 import { createHandoffTool, type Handoff } from "@/lib/handoff-tool"
 import { anthropicAllowed } from "@/lib/ai-consent-store"
-import { chatModel, chatModelCost, followUpModel } from "@/lib/model"
+import {
+  chatModel,
+  chatModelCost,
+  followUpModel,
+  reportableTurnError,
+  reportModelStreamError,
+} from "@/lib/model"
 import {
   createSandboxTools,
   takeScreenshot,
@@ -70,6 +78,7 @@ import {
   continuationMessageId,
   rootMessageId,
   shouldContinueTurn,
+  stepWaitsForPerson,
   TURN_STEP_LIMIT,
   TURN_TIME_LIMIT_MS,
 } from "@/lib/turn-continuation"
@@ -89,6 +98,7 @@ import {
   routineRunHistory,
 } from "@/lib/routine-history"
 import { continueTurn } from "@/trigger/continuation"
+import { compactChatHistory } from "@/lib/chat-context-compaction"
 import {
   approvalOrigin,
   completeComputerApproval,
@@ -153,7 +163,7 @@ import { createFirecrawlClient } from "@/lib/firecrawl"
 import { createTavilyClient, tavilyCost } from "@/lib/tavily"
 import { createWebTools } from "@/lib/web-tools"
 import { createContextDevClient, contextDevCost } from "@/lib/context-dev"
-import { createSocialTools } from "@/lib/social-tools"
+import { createSocialTools, researchToolsForRun } from "@/lib/social-tools"
 import { createSecretTools } from "@/lib/secret-tools"
 import { hasUserSecret, loadUserSecretEnv } from "@/lib/user-secrets"
 import { isChatGPTSelected } from "@/lib/chatgpt-connection"
@@ -200,6 +210,7 @@ const turnModelUsage = chat.local<{
   // The account's AI allowance left after every running turn's holds
   remaining: number
   approvalRequested: boolean
+  waitingForPerson: boolean
   // App approvals held this reply, and whether the reply must stop for one:
   // a computer step, or the batch is full
   heldApprovals: number
@@ -335,6 +346,8 @@ export const chatAgent = chat
     onValidateMessages: ({ chatId, messages }) =>
       validateWorkerChatMessages(chatId, messages),
     uiMessageStreamOptions: {
+      // SDK 7.1 otherwise permits tool errors to retain the model's raw text.
+      redactToolErrors: true,
       onError: (error) => {
         if (isModelUnavailable(error)) return MODEL_UNAVAILABLE_ERROR
         // A computer step the gate refused on purpose says why on its card
@@ -359,6 +372,7 @@ export const chatAgent = chat
         held: 0,
         remaining: Infinity,
         approvalRequested: false,
+        waitingForPerson: false,
         heldApprovals: 0,
         stopForApproval: false,
         declined: [],
@@ -392,6 +406,7 @@ export const chatAgent = chat
       turnModelUsage.held = 0
       turnModelUsage.remaining = Infinity
       turnModelUsage.approvalRequested = false
+      turnModelUsage.waitingForPerson = false
       turnModelUsage.heldApprovals = 0
       turnModelUsage.stopForApproval = false
       turnModelUsage.declined = []
@@ -589,7 +604,6 @@ export const chatAgent = chat
             onUsage: async (usage, modelId) => {
               const cost = chatModelCost(usage, modelId)
               if (cost <= 0) return
-              turnModelUsage.guardCost += cost
               await recordUsage([
                 {
                   userId,
@@ -598,6 +612,7 @@ export const chatAgent = chat
                   idempotencyKey: `${turnModelUsage.usageKey}:guard:${toolCallId}`,
                 },
               ])
+              turnModelUsage.guardCost += cost
             },
           }),
       })
@@ -907,6 +922,8 @@ export const chatAgent = chat
         const config = turnModelUsage.followUps
         if (
           !config ||
+          turnModelUsage.waitingForPerson ||
+          turnModelUsage.spendCapReached ||
           // Nobody is watching a routine run to tap a suggestion
           unattendedOrigin(turnModelUsage.messageId) === "routine" ||
           stopped ||
@@ -998,7 +1015,7 @@ export const chatAgent = chat
 
       // A failed turn leaves the run alive, so the global onFailure never sees it
       if (error && !refused) {
-        Sentry.captureException(error, {
+        Sentry.captureException(reportableTurnError(error), {
           tags: { "trigger.task": "chat", "trigger.run": runId },
           extra: { chatId, turn },
         })
@@ -1096,6 +1113,7 @@ export const chatAgent = chat
             failed,
             stopped,
             approvalRequested: turnModelUsage.approvalRequested,
+            waitingForPerson: turnModelUsage.waitingForPerson,
             // Out of allowance, at the bot's limit per task, or in a loop
             spendCapReached:
               turnModelUsage.spendCapReached || !!turnModelUsage.stop,
@@ -1201,6 +1219,8 @@ export const chatAgent = chat
           "usage.web_cost": turnModelUsage.webCost,
           "usage.consultation_cost": turnModelUsage.consultationCost,
         }),
+        "usage.guard_cost": turnModelUsage.guardCost,
+        "usage.follow_up_cost": turnModelUsage.followUpCost,
         "usage.credited": turnModelUsage.credited,
       })
 
@@ -1208,6 +1228,7 @@ export const chatAgent = chat
       await Sentry.flush(2000)
     },
     run: async ({
+      ctx,
       chatId,
       clientData,
       messages,
@@ -1287,12 +1308,13 @@ export const chatAgent = chat
       const routineRun = parseRoutineRunIdentity(turnModelUsage.originMessageId)
         ? routineRunHistory(messages)
         : undefined
-      const history = await hydrateChatAttachments(
+      const hydrated = await hydrateChatAttachments(
         row.userId,
         chatId,
         routineRun?.messages ?? messages,
         { requiredIds: currentChatAttachmentIds() }
       )
+      const history = routineRun ? hydrated : compactChatHistory(hydrated)
       const routineContext = previousReportInstructions(
         routineRun?.previousReport
       )
@@ -1369,6 +1391,8 @@ export const chatAgent = chat
         const webToolsAvailable = "searchWeb" in tools && "readWebPage" in tools
         const socialToolsAvailable =
           "readReviews" in tools && "readSocialMedia" in tools
+        const turnTools = researchToolsForRun(tools, ctx.environment.type)
+        const researchSearch = "searchResearchTools" in turnTools
         const computerAvailable = "bash" in tools && usage.remaining.sandbox > 0
 
         // Stamped on the reply and kept in the transcript with it
@@ -1388,7 +1412,26 @@ export const chatAgent = chat
             },
           })
 
+        const accounting = createStepAccounting(async (usage, modelId) => {
+          turnModelUsage.cost += appModelCost(chatgptSelected, () =>
+            chatModelCost(usage, modelId)
+          )
+          // Tools record their spend while the step runs, so this step's
+          // share is everything since the last one ended
+          const total = turnSpend()
+          turnModelUsage.stepSpends.push(total - turnModelUsage.spentAtStep)
+          turnModelUsage.spentAtStep = total
+          // Hold what this turn has spent so far, so the account's other
+          // turns see it, and stop when the account as a whole runs out
+          const cost = turnModelUsage.cost
+          if (cost > turnModelUsage.held) {
+            await holdUsage(row.userId, turnModelUsage.usageKey, cost)
+            turnModelUsage.held = cost
+            turnModelUsage.remaining = (await getUsage(row.userId)).remaining.ai
+          }
+        })
         return streamText({
+          onError: reportModelStreamError,
           model:
             subscriptionModel ??
             chatModel(history, { anthropic: turnModelUsage.anthropic }),
@@ -1407,6 +1450,7 @@ export const chatAgent = chat
                 clock,
                 ownerEmails,
                 socialToolsAvailable,
+                researchSearch,
               }
             ),
             fantasyContext,
@@ -1417,9 +1461,10 @@ export const chatAgent = chat
             .filter(Boolean)
             .join("\n\n"),
           messages: history,
-          tools,
+          tools: turnTools,
           // After a handoff the rest of the turn is the other bot's to answer
           prepareStep: async ({ steps, messages }) => {
+            accounting.assertRecorded()
             const handoff = steps
               .flatMap((step) => step.toolResults)
               .findLast((result) => result?.toolName === "handoff")
@@ -1454,6 +1499,7 @@ export const chatAgent = chat
                       clock,
                       ownerEmails,
                       socialToolsAvailable,
+                      researchSearch,
                     }
                   ),
                   fantasySettingsInstructions(
@@ -1468,39 +1514,22 @@ export const chatAgent = chat
               }),
             }
           },
-          onStepEnd: async ({ usage, model, finishReason }) => {
+          onStepEnd: async (step) => {
+            observeModelStep("chat", step)
+            const { usage, model, finishReason } = step
             turnModelUsage.lastFinishReason = finishReason
-            turnModelUsage.cost += appModelCost(chatgptSelected, () =>
-              chatModelCost(usage, model.modelId)
+            turnModelUsage.waitingForPerson = stepWaitsForPerson(
+              step.toolResults
             )
-            // Tools record their spend while the step runs, so this step's
-            // share is everything since the last one ended
-            const total = turnSpend()
-            turnModelUsage.stepSpends.push(total - turnModelUsage.spentAtStep)
-            turnModelUsage.spentAtStep = total
-            // Hold what this turn has spent so far, so the account's other
-            // turns see it, and stop when the account as a whole runs out
-            const cost = turnModelUsage.cost
-            if (cost > turnModelUsage.held) {
-              await holdUsage(row.userId, turnModelUsage.usageKey, cost)
-              turnModelUsage.held = cost
-              turnModelUsage.remaining = (
-                await getUsage(row.userId)
-              ).remaining.ai
+            await accounting.record(usage, model.modelId)
+            if (accounting.failed) {
+              // Do not continue a task past a failed hold, even at a step cap.
+              turnModelUsage.spendCapReached = true
+              Sentry.captureMessage("Chat step accounting failed", "error")
             }
           },
           stopWhen: [
-            ({ steps }) =>
-              steps.some((step) =>
-                step.toolResults.some(
-                  (result) =>
-                    result?.toolName === "askUser" ||
-                    // A key card waits for the person, like a question
-                    (result?.toolName === "requestSecret" &&
-                      (result.output as { state?: string } | undefined)
-                        ?.state === "requested")
-                )
-              ),
+            () => turnModelUsage.waitingForPerson,
             // A computer step waits for the owner now; app actions from one
             // reply are prepared together and decided together, so the
             // reply ends on its own after them (or when the batch is full)

@@ -180,6 +180,30 @@ test("production recommendations use GLM with low reasoning and structured outpu
   }
 })
 
+test("stream failures reject without dumping the provider payload to stderr", async (t) => {
+  const logger = t.mock.method(console, "error", () => {})
+  const model = new MockLanguageModelV4({
+    doStream: {
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "error", error: new Error("private provider payload") },
+        ],
+      }),
+    },
+  })
+  await assert.rejects(
+    generateChatFollowUps({
+      model,
+      messages: [],
+      profile: "",
+      signal: new AbortController().signal,
+      onUsage: async () => {},
+    })
+  )
+  assert.equal(logger.mock.callCount(), 0)
+  assert.equal(model.doStreamCalls.length, 1)
+})
+
 test("suggestion generation obeys the turn's stop signal", async () => {
   const controller = new AbortController()
   controller.abort()
@@ -194,4 +218,19 @@ test("suggestion generation obeys the turn's stop signal", async () => {
     })
   )
   assert.equal(model.doStreamCalls.length, 0)
+})
+
+test("a failed usage write discards optional follow-ups", async () => {
+  await assert.rejects(
+    generateChatFollowUps({
+      model: modelFor('{"suggestions":[]}'),
+      profile: "",
+      messages: [],
+      signal: new AbortController().signal,
+      onUsage: async () => {
+        throw new Error("private ledger details")
+      },
+    }),
+    /^Error: Could not record model usage$/
+  )
 })

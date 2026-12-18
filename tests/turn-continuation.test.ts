@@ -14,6 +14,7 @@ import {
   MAX_TURN_CONTINUATIONS,
   rootMessageId,
   shouldContinueTurn,
+  stepWaitsForPerson,
 } from "@/lib/turn-continuation"
 
 const cutOff = {
@@ -22,6 +23,7 @@ const cutOff = {
   failed: false,
   stopped: false,
   approvalRequested: false,
+  waitingForPerson: false,
   spendCapReached: false,
   computerBusy: false,
   allowanceLeft: true,
@@ -149,5 +151,26 @@ test("the continuation posts only once the turn's run has exited", () => {
       previousRunFinished: true,
     }),
     "skip"
+  )
+})
+
+test("a takeover or private key prompt at the step cap cannot restart the computer", () => {
+  const step = (toolName: string, output: unknown) =>
+    stepWaitsForPerson([
+      { toolName: "searchWeb", output: {} },
+      { toolName, output },
+    ])
+  for (const waitingForPerson of [
+    step("requestSecret", { state: "requested" }),
+    step("mouseClick", { status: "busy", heldBy: "you" }),
+    step("askUser", { computerLogin: {} }),
+  ]) {
+    assert.equal(waitingForPerson, true)
+    assert.equal(shouldContinueTurn({ ...cutOff, waitingForPerson }), false)
+  }
+  assert.equal(step("requestSecret", { state: "saved" }), false)
+  assert.equal(
+    step("readScreen", { status: "busy", heldBy: "another bot" }),
+    false
   )
 })

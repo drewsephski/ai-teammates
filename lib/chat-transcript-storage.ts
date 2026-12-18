@@ -13,6 +13,7 @@ import { db } from "@/db"
 import { chatAttachments, chats, chatTranscripts } from "@/db/schema"
 
 import { chatAttachmentReferences } from "@/lib/chat-attachment-policy"
+import { assertChatMessages } from "@/lib/chat-message-validation"
 
 // The chat agent's transcript storage, in Neon instead of Trigger.dev.
 //
@@ -81,12 +82,16 @@ export function createChatTranscriptStorage(
             .from(chats)
             .where(eq(chats.id, scope.chatId))
           if (!liveChat) return { messages: [], state: null }
-          return await legacyStorage.load<TUIMessage>(scope, opts)
+          const legacy = await legacyStorage.load<TUIMessage>(scope, opts)
+          await assertChatMessages(legacy.messages)
+          return legacy
         }
         const page = pageTranscript(row.entries as Entry[], opts)
+        const messages = page.entries.map((entry) => entry.message)
+        await assertChatMessages(messages)
         return {
           // The runtime supplies the concrete UIMessage type on read.
-          messages: page.entries.map((entry) => entry.message) as TUIMessage[],
+          messages: messages as TUIMessage[],
           nextCursor: page.nextCursor,
           nonFinalIds: page.entries
             .filter((entry) => !entry.final)
@@ -110,6 +115,12 @@ export function createChatTranscriptStorage(
           "Transcript save blocked after a failed load; start a new run"
         )
       }
+      // A bad snapshot must not replace the last readable conversation.
+      // Apply the same checks as load before touching attachments or cursors.
+      const messages = changeset.transcript.entries.map(
+        (entry) => entry.message
+      )
+      await assertChatMessages(messages)
       const values = {
         chatId: ctx.chatId,
         entries: changeset.transcript.entries,
@@ -124,12 +135,7 @@ export function createChatTranscriptStorage(
           .for("update")
         if (!liveChat) throw new Error("Chat not found")
         const ids = [
-          ...new Set(
-            chatAttachmentReferences(
-              changeset.transcript.entries.map((entry) => entry.message),
-              false
-            ).flat()
-          ),
+          ...new Set(chatAttachmentReferences(messages, false).flat()),
         ]
         if (ids.length)
           await tx

@@ -8,6 +8,7 @@ import { chatAttachments, chats, chatTranscripts } from "@/db/schema"
 import { HttpError } from "@/lib/api-response"
 import { ensureChatContentKey, openChatMessages } from "@/lib/chat-content-key"
 import { assertWorkerChatSession } from "@/lib/chat-session-context"
+import { assertChatMessages } from "@/lib/chat-message-validation"
 import { openMessage, sealMessage } from "@/lib/chat-content-seal"
 import {
   attachmentId,
@@ -46,6 +47,7 @@ export async function validateWorkerChatMessages<T extends UIMessage>(
   assertWorkerChatSession(chatId)
   try {
     const opened = await openChatMessages(chatId, messages)
+    await assertChatMessages(opened)
     const refs = chatAttachmentReferences(opened)
     if (refs.some((ids) => ids.length)) {
       const [owned] = await db

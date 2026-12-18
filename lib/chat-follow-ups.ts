@@ -32,6 +32,9 @@ export function canSuggestFollowUps(message: ChatUIMessage | undefined) {
     !message.parts.some(
       (part) =>
         part.type === "tool-askUser" ||
+        (part.type === "tool-requestSecret" &&
+          part.state === "output-available" &&
+          part.output.state === "requested") ||
         ((part.type === "tool-createTeammate" ||
           part.type === "tool-createGroupChat" ||
           part.type === "tool-delegateToTeammate") &&

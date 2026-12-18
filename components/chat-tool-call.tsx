@@ -65,6 +65,11 @@ type ToolPart = Extract<
 // success before a tool has actually returned its result.
 const toolTitles: Record<ToolPart["type"], [string, string, string]> = {
   "tool-searchWeb": ["Search web", "Searching web", "Searched web"],
+  "tool-searchResearchTools": [
+    "Find research tools",
+    "Finding research tools",
+    "Checked research tools",
+  ],
   "tool-readWebPage": ["Read webpage", "Reading webpage", "Read webpage"],
   "tool-readReviews": ["Read reviews", "Reading reviews", "Read reviews"],
   "tool-readSocialMedia": [
@@ -185,6 +190,7 @@ const toolTitles: Record<ToolPart["type"], [string, string, string]> = {
 
 const toolIcons: Record<ToolPart["type"], LucideIcon> = {
   "tool-searchWeb": SearchIcon,
+  "tool-searchResearchTools": FolderSearchIcon,
   "tool-readWebPage": GlobeIcon,
   "tool-readReviews": MessageSquareWarningIcon,
   "tool-readSocialMedia": AtSignIcon,
@@ -343,6 +349,7 @@ function toolSummary(part: ToolPart): string | undefined {
   if (part.state === "output-denied") return "Execution was not approved"
 
   switch (part.type) {
+    case "tool-searchResearchTools":
     case "tool-searchWeb":
       return preview(part.input?.query)
     case "tool-readWebPage":
@@ -676,6 +683,7 @@ function ToolCallDetails({ part }: { part: ToolPart }) {
 
 const resultLabels: Partial<Record<ToolPart["type"], string>> = {
   "tool-searchWeb": "Sources found",
+  "tool-searchResearchTools": "Research tools",
   "tool-readWebPage": "Page content",
   "tool-readReviews": "Reviews found",
   "tool-readSocialMedia": "Social data",
@@ -753,6 +761,11 @@ function toolResult(part: ToolPart) {
 
   // Text results should be readable, rather than one escaped JSON string.
   switch (part.type) {
+    case "tool-searchResearchTools":
+      return textResult(
+        part.output.tools.map(({ name }) => name).join(", ") ||
+          "No matching research tools."
+      )
     case "tool-searchWeb":
       if (part.output.status === "failed") return undefined
       return part.output.results.length ? (

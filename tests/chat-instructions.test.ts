@@ -11,6 +11,20 @@ const bot = {
   setupComplete: false,
 }
 
+test("tool search instructions require both the pilot and available social readers", () => {
+  const instructions = (
+    socialToolsAvailable: boolean,
+    researchSearch: boolean
+  ) =>
+    buildChatInstructions(bot, undefined, true, true, true, undefined, {
+      socialToolsAvailable,
+      researchSearch,
+    })
+  assert.doesNotMatch(instructions(true, false), /searchResearchTools/)
+  assert.doesNotMatch(instructions(false, true), /searchResearchTools/)
+  assert.match(instructions(true, true), /searchResearchTools.*next step/)
+})
+
 test("every bot confirms decisions and consequential tool outcomes in chat", () => {
   for (const setupComplete of [true, false]) {
     const instructions = buildChatInstructions(

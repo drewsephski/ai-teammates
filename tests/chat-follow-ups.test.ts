@@ -113,6 +113,26 @@ test("follow-up context is bounded and contains prose rather than reasoning or t
   )
 })
 
+test("pending key requests suppress both new and persisted suggestions", () => {
+  const input = { name: "TEST_KEY", label: "Test key", description: "Test" }
+  const withKey = (state: "requested" | "saved"): ChatUIMessage => ({
+    ...reply,
+    parts: [
+      ...reply.parts,
+      {
+        type: "tool-requestSecret",
+        toolCallId: "key",
+        state: "output-available",
+        input,
+        output: { ...input, state },
+      },
+    ],
+  })
+  assert.equal(canSuggestFollowUps(withKey("requested")), false)
+  assert.equal(latestFollowUps([withKey("requested")]), undefined)
+  assert.equal(canSuggestFollowUps(withKey("saved")), true)
+})
+
 test("questions, destinations and empty replies do not compete with follow-ups", () => {
   assert.equal(canSuggestFollowUps(undefined), false)
   assert.equal(canSuggestFollowUps({ ...reply, parts: [] }), false)

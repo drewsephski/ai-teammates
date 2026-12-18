@@ -1,13 +1,20 @@
-import { normalizeFailedToolCalls as normalizeToolReplay } from "@/lib/model-tool-replay"
+import {
+  normalizeFailedToolCalls as normalizeToolReplay,
+  withoutEarlierImages,
+} from "@/lib/model-tool-replay"
 import { anthropic } from "@ai-sdk/anthropic"
 import { neon } from "@neon/ai-sdk-provider"
 import * as Sentry from "@sentry/node"
 import {
+  AISDKError,
   APICallError,
+  RetryError,
   wrapLanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
 } from "ai"
+
+export { withoutEarlierImages }
 
 type GatewayModel = ReturnType<typeof neon>
 type CallOptions = Parameters<GatewayModel["doStream"]>[0]
@@ -23,6 +30,28 @@ type StreamPart =
 const claudeModelId = "claude-haiku-5-5"
 const textModelId = "glm-5-3-flash"
 const visionModelId = "gpt-5-6-luna"
+
+// ChatGPT model names come from an account-specific catalog. Never send
+// arbitrary provider names or model IDs to diagnostics.
+export function modelTelemetryLabel({
+  provider,
+  modelId,
+}: {
+  provider: string
+  modelId: string
+}) {
+  if (provider.startsWith("chatgpt-plan."))
+    return { "ai.provider": "chatgpt", "ai.model": "subscription" }
+  switch (modelId) {
+    case claudeModelId:
+      return { "ai.provider": "anthropic", "ai.model": claudeModelId }
+    case textModelId:
+    case visionModelId:
+      return { "ai.provider": "neon", "ai.model": modelId }
+    default:
+      return { "ai.provider": "other", "ai.model": "other" }
+  }
+}
 
 // Keep the existing v3 provider's public prompt type while sharing replay repair
 // with the native v4 OpenAI provider.
@@ -61,62 +90,11 @@ export function currentTurn<T extends { role: string }>(
   return messages.slice(Math.max(0, start))
 }
 
-const EARLIER_IMAGE = "[An image from earlier in the chat, not shown here]"
-
-type PromptPart = {
-  type: string
-  mediaType?: string
-  output?: { type: string; value?: PromptPart[] }
-}
-
-// Images are user `file` parts, and tool screenshots are `file-data` or
-// `image-data` for the gateway's older provider and `file` for Anthropic's.
-function isImage(part: PromptPart) {
-  return (
-    ["file", "file-data", "image-data"].includes(part.type) &&
-    !!part.mediaType?.startsWith("image/")
-  )
-}
-
-// Images before the current turn become placeholders
-export function withoutEarlierImages<P extends readonly { role: string }[]>(
-  prompt: P
-): P {
-  const start = prompt.findLastIndex((message) => message.role === "user")
-  return prompt.map((message, index) => {
-    const content = (message as { content?: unknown }).content
-    if (index >= start || !Array.isArray(content)) return message
-    if (message.role === "user")
-      return {
-        ...message,
-        content: (content as PromptPart[]).map((part) =>
-          isImage(part) ? { type: "text", text: EARLIER_IMAGE } : part
-        ),
-      }
-    if (message.role !== "tool") return message
-    return {
-      ...message,
-      content: (content as PromptPart[]).map((part) => {
-        if (part.type !== "tool-result" || part.output?.type !== "content")
-          return part
-        return {
-          ...part,
-          output: {
-            ...part.output,
-            value: part.output.value?.map((item) =>
-              isImage(item) ? { type: "text", text: EARLIER_IMAGE } : item
-            ),
-          },
-        }
-      }),
-    }
-  }) as unknown as P
-}
-
 // AI SDK 7 gives this older provider file-data for tool screenshots.
 // The native Responses route needs image-data to interpret them as images.
 function withModelDefaults(options: CallOptions, vision: boolean): CallOptions {
   const provider = vision ? "openai" : "neon"
+  const prompt = withoutEarlierImages(normalizeFailedToolCalls(options.prompt))
   return {
     ...options,
     providerOptions: {
@@ -126,10 +104,7 @@ function withModelDefaults(options: CallOptions, vision: boolean): CallOptions {
         ...options.providerOptions?.[provider],
       },
     },
-    prompt: (vision
-      ? normalizeFailedToolCalls(options.prompt)
-      : withoutEarlierImages(normalizeFailedToolCalls(options.prompt))
-    ).map((message) => {
+    prompt: prompt.map((message) => {
       if (message.role !== "tool") return message
       return {
         ...message,
@@ -295,12 +270,38 @@ export function withFallback(
   }
 }
 
+// The SDK's default onError prints the entire provider error, which can
+// include prompts, attached files and response bodies. Log only classification.
+function modelErrorFields(error: unknown) {
+  if (!APICallError.isInstance(error)) return { "error.type": "ModelError" }
+  return {
+    "error.type": "APICallError",
+    ...(error.statusCode && { "http.status_code": error.statusCode }),
+  }
+}
+
+// SDK errors may contain the entire request and response. Preserve ordinary
+// worker exceptions, but never attach the provider error as the cause.
+export function reportableTurnError(error: unknown) {
+  if (!AISDKError.isInstance(error)) return error
+  const last = RetryError.isInstance(error) ? error.lastError : error
+  const status = APICallError.isInstance(last) ? last.statusCode : undefined
+  return new Error(
+    typeof status === "number"
+      ? `AI SDK request failed (HTTP ${status})`
+      : "AI SDK request failed"
+  )
+}
+
+export function reportModelStreamError({ error }: { error: unknown }) {
+  Sentry.logger.warn("Model stream failed", modelErrorFields(error))
+}
+
 function reportFallback(error: unknown) {
-  Sentry.logger.warn("Anthropic unavailable; using Neon AI Gateway", {
-    "error.type": error instanceof Error ? error.name : "UnknownError",
-    ...(APICallError.isInstance(error) &&
-      error.statusCode && { "http.status_code": error.statusCode }),
-  })
+  Sentry.logger.warn(
+    "Anthropic unavailable; using Neon AI Gateway",
+    modelErrorFields(error)
+  )
 }
 
 export type ChatModelOptions = {

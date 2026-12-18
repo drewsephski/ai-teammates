@@ -1,3 +1,5 @@
+import { createStepAccounting } from "@/lib/step-accounting"
+import { observeModelStep } from "@/lib/model-telemetry"
 import {
   streamText,
   isStepCount,
@@ -7,6 +9,7 @@ import {
 } from "ai"
 import type { Bot } from "@/db/schema"
 import { botPersonalityInstructions } from "@/lib/bot-personality"
+import { reportModelStreamError } from "@/lib/model"
 
 // An isolated advisory call, not a managed chat turn. It has no delegation,
 // write, desktop, or connected-app action tools, so consultations cannot recurse.
@@ -32,9 +35,11 @@ export async function generateConsultation({
   beforeStep?: () => Promise<void>
   onUsage: (usage: LanguageModelUsage, modelId: string) => Promise<void>
 }) {
+  const accounting = createStepAccounting(onUsage)
   const result = streamText({
     model,
-    system: [
+    onError: reportModelStreamError,
+    instructions: [
       `You are ${bot.name}, an AI teammate. Your job: ${bot.job}.`,
       bot.instructions,
       botPersonalityInstructions,
@@ -49,15 +54,20 @@ export async function generateConsultation({
     stopWhen: isStepCount(3),
     prepareStep: async () => {
       signal.throwIfAborted()
+      accounting.assertRecorded()
       await beforeStep?.()
       return {}
     },
     maxOutputTokens: 1800,
     maxRetries: 0,
     abortSignal: signal,
-    onStepEnd: async ({ usage, model }) => onUsage(usage, model.modelId),
+    onStepEnd: async (step) => {
+      observeModelStep("consultation", step)
+      return accounting.record(step.usage, step.model.modelId)
+    },
   })
   const answer = (await result.text).trim()
+  accounting.assertRecorded()
   if ((await result.finishReason) !== "stop" || !answer)
     throw new Error("Teammate consultation did not produce a complete answer")
   return answer
