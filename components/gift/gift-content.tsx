@@ -9,10 +9,10 @@ import {
 } from "lucide-react"
 
 import { AppDownloadQr } from "@/components/app-download-qr"
+import { ChatAvatar } from "@/components/chat-avatar"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import landing from "@/components/landing/bot/bot-landing.module.css"
 import { iosAppStoreUrl, type MobilePlatform } from "@/lib/app-download"
-import { parseBotAvatar } from "@/lib/bot-avatar"
 import type { GiftRoutineChoice } from "@/lib/gift-policy"
 import { describeSchedule } from "@/lib/routine-policy"
 import type { GiftPreview, ClaimGiftResult } from "@/services/gifts"
@@ -311,15 +311,9 @@ function hours(count: number) {
 }
 
 function BotIcon({ avatar }: { avatar: string }) {
-  const mark = parseBotAvatar(avatar)
   return (
-    <span className={`${styles.icon} ${styles.mark}`} aria-hidden="true">
-      <BotMark
-        shape={mark?.shape ?? "blob"}
-        color={mark?.color ?? "#fafafa"}
-        compact
-        active={false}
-      />
+    <span className={styles.icon} aria-hidden="true">
+      <ChatAvatar seed={avatar} className="size-[26px]" />
     </span>
   )
 }
