@@ -292,3 +292,72 @@ test("a scan cannot spend the exploration cost twice and rechecks account headro
   )
   assert.equal(model.doStreamCalls.length, 0)
 })
+
+test("exploration stops and meters the last app read without a model sign-off", async () => {
+  const steps: number[] = []
+  const lookup = {
+    slug: "OTHER_LIST_ITEMS",
+    toolkit: "other",
+    description: "List items",
+    inputSchema: { type: "object" },
+  }
+  let calls = 0
+  const model = new MockLanguageModelV4({
+    modelId: "glm-5-3-flash",
+    doStream: async () => {
+      const search = ++calls === 1
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: "tool-call" as const,
+              toolCallId: String(calls),
+              toolName: search ? "searchAppTools" : "executeAppTool",
+              input: JSON.stringify(
+                search
+                  ? { query: "list items" }
+                  : { slug: lookup.slug, arguments: {} }
+              ),
+            },
+            {
+              type: "finish" as const,
+              finishReason: {
+                unified: "tool-calls" as const,
+                raw: "tool-calls",
+              },
+              usage: {
+                inputTokens: {
+                  total: 20,
+                  noCache: 20,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: { total: 30, text: 30, reasoning: 0 },
+              },
+            },
+          ],
+        }),
+      }
+    },
+  })
+  const result = await exploreOtherSources({
+    ...sources,
+    model,
+    runtime: {
+      accounts: async () => [{ id: "other-1", toolkit: "other" }],
+      search: async () => ({ tools: [lookup], guidance: null }),
+      schema: async () => lookup,
+      execute: async () => ({
+        resultType: "completed",
+        error: null,
+        data: { items: [] },
+      }),
+    },
+    budget: createScanBudget(async (_, step) => {
+      steps.push(step)
+    }, remaining),
+  })
+  assert.deepEqual(result.checked, ["other"])
+  assert.equal(calls, 2)
+  assert.deepEqual(steps, [20, 21])
+})

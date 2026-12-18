@@ -411,3 +411,86 @@ test("an interval routine keeps its cadence instead of drifting with cron latenc
   const [after] = await routines.listRoutines(A)
   assert.equal(after.nextRunAt?.toISOString(), "2026-10-16T14:00:00.000Z")
 })
+
+test(
+  "mobile can follow a single slow For You scan without holding the POST open",
+  { timeout: 10000 },
+  async () => {
+    const release = Promise.withResolvers<void>()
+    const jobs: Promise<void>[] = []
+    let scans = 0
+    const options = { waitUntil: (work: Promise<void>) => jobs.push(work) }
+    const scan = async (
+      _caller: { userId: string },
+      _now: Date,
+      ready: () => void
+    ) => {
+      scans++
+      ready()
+      await release.promise
+      return { checked: ["gmail"], failed: [] }
+    }
+    const owner = { userId: A, has: () => true }
+    try {
+      const first = await forYou.refreshForYou(owner, options, scan)
+      assert.equal(first.scan.status, "running")
+      assert.equal(first.scan.stale, false)
+      assert.equal((await forYou.getForYou(A)).scan.status, "running")
+      assert.equal((await forYou.getForYou(B)).scan.status, "never")
+      const duplicate = await forYou.refreshForYou(
+        owner,
+        { ...options, force: true },
+        scan
+      )
+      assert.equal(duplicate.scan.status, "running")
+      assert.equal(jobs.length, 1)
+    } finally {
+      release.resolve()
+      await Promise.all(jobs)
+    }
+    const final = await forYou.getForYou(A)
+    assert.equal(final.scan.status, "done")
+    assert.deepEqual(final.scan.checked, ["gmail"])
+    assert.equal(final.scan.stale, false)
+    await forYou.refreshForYou(owner, options, scan)
+    await forYou.refreshForYou(owner, { ...options, force: true }, scan)
+    assert.equal(scans, 1)
+  }
+)
+
+test("For You reports ineligible accounts directly and keeps legacy refresh synchronous", async () => {
+  const owner = { userId: B, has: () => true }
+  const gated = await forYou.refreshForYou(
+    owner,
+    { waitUntil: () => assert.fail() },
+    async () => ({ reason: "usage" as const })
+  )
+  assert.equal(gated.reason, "usage")
+  assert.equal(gated.scan.status, "done")
+  await db.delete(schema.forYouScans).where(eq(schema.forYouScans.userId, B))
+  const legacy = await forYou.refreshForYou(owner, {}, async (_, __, ready) => {
+    ready()
+    return { checked: ["github"], failed: [] }
+  })
+  assert.equal(legacy.scan.status, "done")
+  assert.deepEqual(legacy.scan.checked, ["github"])
+})
+
+test("a background failure releases For You and keeps provider errors private", async () => {
+  await db.delete(schema.forYouScans).where(eq(schema.forYouScans.userId, B))
+  const jobs: Promise<void>[] = []
+  const state = await forYou.refreshForYou(
+    { userId: B, has: () => true },
+    { waitUntil: (work) => jobs.push(work) },
+    async (_, __, ready) => {
+      ready()
+      throw new Error("sensitive provider details")
+    }
+  )
+  assert.equal(state.scan.status, "running")
+  await Promise.all(jobs)
+  const stored = await forYou.getForYou(B)
+  assert.equal(stored.scan.status, "failed")
+  assert.equal(stored.scan.stale, false)
+  assert.doesNotMatch(JSON.stringify(stored), /sensitive provider details/)
+})

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { createClerkClient } from "@clerk/backend"
-import * as Sentry from "@sentry/nextjs"
+import * as Sentry from "@sentry/node"
 import {
   and,
   asc,
@@ -54,7 +54,7 @@ import { followUpModel } from "@/lib/model"
 import { tryWithSandboxLock, withSandboxLock } from "@/lib/sandbox-lock"
 import { teamOperationId } from "@/lib/team-policy"
 import { assertBotAccess, assertTeamAccess } from "@/lib/teammates"
-import { getUsage, recordUsage } from "@/lib/usage"
+import { getAccountPlan, getUsage, recordUsage } from "@/lib/usage"
 import type { Caller } from "@/services/caller"
 
 const MINUTE = 60_000
@@ -113,11 +113,29 @@ function hiddenApps(preferences: AppPreferences) {
 
 export async function getForYou(userId: string): Promise<ForYouState> {
   const now = new Date()
-  const [rows, scan, preferences] = await Promise.all([
+  // Read status first. A poll must never see pre-commit cards alongside a
+  // post-commit "done", or it would stop polling one result too early.
+  const scan = await db.query.forYouScans.findFirst({
+    where: eq(forYouScans.userId, userId),
+    columns: {
+      status: true,
+      startedAt: true,
+      finishedAt: true,
+      checked: true,
+      failed: true,
+    },
+  })
+  const [rows, preferences] = await Promise.all([
     db
-      .select({ item: forYouItems, bot: bots })
+      .select({
+        item: forYouItems,
+        bot: { id: bots.id, name: bots.name, avatar: bots.avatar },
+      })
       .from(forYouItems)
-      .innerJoin(bots, eq(bots.id, forYouItems.botId))
+      .innerJoin(
+        bots,
+        and(eq(bots.id, forYouItems.botId), eq(bots.userId, userId))
+      )
       .where(
         and(
           eq(forYouItems.userId, userId),
@@ -126,7 +144,6 @@ export async function getForYou(userId: string): Promise<ForYouState> {
         )
       )
       .orderBy(desc(forYouItems.score)),
-    db.query.forYouScans.findFirst({ where: eq(forYouScans.userId, userId) }),
     appPreferences(userId),
   ])
   const hidden = hiddenApps(preferences)
@@ -171,17 +188,16 @@ export async function getForYou(userId: string): Promise<ForYouState> {
 
 const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY })
 
-async function personFor(userId: string, timeZone: string) {
+async function personFor(userId: string) {
   try {
     const user = await clerk.users.getUser(userId)
     return {
       name:
         [user.firstName, user.lastName].filter(Boolean).join(" ") || undefined,
       emails: user.emailAddresses.map((e) => e.emailAddress).slice(0, 5),
-      timeZone,
     }
   } catch {
-    return { emails: [], timeZone }
+    return { emails: [] }
   }
 }
 
@@ -315,24 +331,28 @@ function expiresAt(record: ForYouRecord, now: Date) {
   return new Date(now.getTime() + 3 * DAY)
 }
 
-async function runScan({ userId, has }: Caller, now: Date) {
-  const hidden = hiddenApps(await appPreferences(userId))
-  const accounts = (await activeAccounts(userId)).filter(
+async function runScan({ userId, has }: Caller, now: Date, ready: () => void) {
+  const [preferences, connected, usage, owned] = await Promise.all([
+    appPreferences(userId),
+    activeAccounts(userId),
+    getUsage(userId),
+    db
+      .select({
+        id: bots.id,
+        name: bots.name,
+        job: bots.job,
+        instructions: bots.instructions,
+        setupComplete: bots.setupComplete,
+      })
+      .from(bots)
+      .where(eq(bots.userId, userId))
+      .orderBy(asc(bots.createdAt)),
+  ])
+  const hidden = hiddenApps(preferences)
+  const accounts = connected.filter(
     (account) => !hidden.includes(account.toolkit)
   )
-  const owned = await db
-    .select({
-      id: bots.id,
-      name: bots.name,
-      job: bots.job,
-      instructions: bots.instructions,
-      setupComplete: bots.setupComplete,
-    })
-    .from(bots)
-    .where(eq(bots.userId, userId))
-    .orderBy(asc(bots.createdAt))
   if (!accounts.length) return { reason: "no-apps" as const }
-  const usage = await getUsage(userId)
   if (
     (!has({ feature: "bots" }) && !usage.gift) ||
     usage.remaining.ai < FOR_YOU_MODEL_BUDGET
@@ -343,6 +363,9 @@ async function runScan({ userId, has }: Caller, now: Date) {
   ).filter((bot) => bot.setupComplete)
   if (!eligible.length) return { reason: "no-bots" as const }
 
+  // Eligibility outcomes are returned directly. Only the expensive reads and
+  // ranking need to continue beyond the mobile response.
+  ready()
   const scanId = randomUUID()
   const signal = AbortSignal.timeout(75_000)
   const budget = createScanBudget(
@@ -362,7 +385,7 @@ async function runScan({ userId, has }: Caller, now: Date) {
   const model = followUpModel({ anthropic: await anthropicAllowed(userId) })
   const runtime = createReadOnlyRuntime(userId, accounts)
   const toolkits = [...new Set(accounts.map((a) => a.toolkit))]
-  const [direct, explored, memory, feedback, settingsRecent] =
+  const [direct, explored, memory, feedback, person, settingsRecent] =
     await Promise.all([
       readDirectSources({ userId, accounts, runtime, signal, now }),
       exploreOtherSources({
@@ -375,6 +398,7 @@ async function runScan({ userId, has }: Caller, now: Date) {
       }),
       memoryContext(userId, now),
       feedbackFor(userId, now),
+      personFor(userId),
       db
         .select({ preview: chats.lastMessagePreview })
         .from(chats)
@@ -393,7 +417,7 @@ async function runScan({ userId, has }: Caller, now: Date) {
     throw new Error("None of your connected apps could be read")
 
   const context: ForYouContext = {
-    person: await personFor(userId, memory.timeZone),
+    person: { ...person, timeZone: memory.timeZone },
     memory: memory.lines,
     bots: eligible,
     recentChats: settingsRecent.flatMap((chat) =>
@@ -474,11 +498,17 @@ async function saveItems(
 // refresh button). Concurrent calls share one scan instead of each starting one.
 export async function refreshForYou(
   caller: Caller,
-  { force = false }: { force?: boolean } = {}
+  {
+    force = false,
+    waitUntil,
+  }: {
+    force?: boolean
+    waitUntil?: (completion: Promise<void>) => void
+  } = {},
+  scan = process.env.COMPOSIO_API_KEY ? runScan : undefined
 ): Promise<ForYouState> {
   const { userId } = caller
-  if (!process.env.COMPOSIO_API_KEY)
-    return { ...(await getForYou(userId)), reason: "no-apps" }
+  if (!scan) return { ...(await getForYou(userId)), reason: "no-apps" }
   const current = await getForYou(userId)
   const lastFinished = current.scan.finishedAt
     ? Date.parse(current.scan.finishedAt)
@@ -487,23 +517,33 @@ export async function refreshForYou(
   if (!force && !current.scan.stale) return current
   if (force && Date.now() - lastFinished < MIN_FORCED_GAP) return current
 
-  const attempt = await tryWithSandboxLock(`for-you:${userId}`, async () => {
+  const ready = Promise.withResolvers<void>()
+  const completion = tryWithSandboxLock(`for-you:${userId}`, async () => {
     const now = new Date()
-    await db
+    // A concurrent refresh may have finished between the read and the lock.
+    const [claimed] = await db
       .insert(forYouScans)
       .values({ userId, status: "running", startedAt: now })
       .onConflictDoUpdate({
         target: forYouScans.userId,
         set: { status: "running", startedAt: now, error: null },
+        setWhere: or(
+          isNull(forYouScans.finishedAt),
+          lt(
+            forYouScans.finishedAt,
+            new Date(now.getTime() - (force ? MIN_FORCED_GAP : STALE_AFTER))
+          )
+        ),
       })
+      .returning({ startedAt: forYouScans.startedAt })
+    if (!claimed) return
     try {
-      const plan = await getUsage(userId)
+      const plan = await getAccountPlan(userId)
+      const run = () => scan(caller, now, ready.resolve)
       const outcome =
         plan.tier === "free"
-          ? await withSandboxLock(`free-ai:${userId}`, () =>
-              runScan(caller, now)
-            )
-          : await runScan(caller, now)
+          ? await withSandboxLock(`free-ai:${userId}`, run)
+          : await run()
       await db
         .update(forYouScans)
         .set({
@@ -515,7 +555,6 @@ export async function refreshForYou(
         .where(eq(forYouScans.userId, userId))
       return "reason" in outcome ? outcome.reason : undefined
     } catch (error) {
-      Sentry.captureException(error, { tags: { surface: "for-you" } })
       await db
         .update(forYouScans)
         .set({
@@ -529,8 +568,24 @@ export async function refreshForYou(
         .where(eq(forYouScans.userId, userId))
       throw error
     }
-  }).catch((error: unknown) => ({ acquired: true as const, error }))
+  }).catch((error: unknown) => {
+    Sentry.captureException(error, { tags: { surface: "for-you" } })
+    return { acquired: true as const, error }
+  })
 
+  // Keep the same lock, metering and error path for both modes. The route
+  // registers this already-running work with Next before sending its reply.
+  if (
+    waitUntil &&
+    (await Promise.race([ready.promise, completion])) === undefined
+  ) {
+    waitUntil(completion.then(() => undefined))
+    return {
+      ...current,
+      scan: { ...current.scan, status: "running", stale: false },
+    }
+  }
+  const attempt = await completion
   const state = await getForYou(userId)
   if (!attempt.acquired)
     return { ...state, scan: { ...state.scan, status: "running" } }

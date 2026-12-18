@@ -1,12 +1,18 @@
+import { after } from "next/server"
+
 import { apiRoute } from "@/lib/api"
 import { refreshForYou } from "@/services/for-you"
 
-// Scans connected apps and returns the new suggestions. It runs a model and
-// spends the AI allowance, so it is a POST that may take up to a minute.
+// Opt-in clients follow a running scan via GET /for-you. Older builds expect
+// the completed suggestions (including the single-card response) in this POST.
 // ?force=false only scans when the stored suggestions are stale.
 export const POST = apiRoute(async (caller, request) => {
   const state = await refreshForYou(caller, {
     force: request.nextUrl.searchParams.get("force") !== "false",
+    waitUntil:
+      request.nextUrl.searchParams.get("background") === "true"
+        ? (completion) => after(() => completion)
+        : undefined,
   })
   const [top] = state.items
   return {
