@@ -544,21 +544,25 @@ function DesktopPanelProvider({
   // Bots take turns on the computer, so keep "In use by" current while it shows
   React.useEffect(() => {
     if (!open || status !== "connected") return
-    const timer = setInterval(() => {
-      if (controlPending.current) return
-      const request = controlRequest.current
-      getComputerInUse(chatId).then(
-        ({ inUseBy, control: next }) => {
-          if (controlRequest.current !== request || !connectedRef.current)
-            return
-          setInteractive(next.owner === "you")
-          setInUseBy(inUseBy)
-          setControl(next)
-        },
-        () => {}
-      )
-    }, 2_000)
-    return () => clearInterval(timer)
+    let active = true
+    async function refreshControl() {
+      if (!controlPending.current) {
+        const request = controlRequest.current
+        const next = await getComputerInUse(chatId).catch(() => null)
+        if (!active) return
+        if (controlRequest.current === request && connectedRef.current) {
+          setInteractive(next?.control.owner === "you")
+          setInUseBy(next?.inUseBy ?? null)
+          setControl(next?.control ?? null)
+        }
+      }
+      timer = setTimeout(refreshControl, 2_000)
+    }
+    let timer = setTimeout(refreshControl, 2_000)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
   }, [chatId, open, setInteractive, status])
 
   // The clock counts down from the server's figure, so refresh it now and then
