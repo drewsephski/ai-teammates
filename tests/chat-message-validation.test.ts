@@ -6,6 +6,7 @@ import {
   assertChatMessages,
   dataPartSchemas,
   messageMetadataSchema,
+  safeChatStreamError,
 } from "../lib/chat-message-validation"
 import type { ChatUIMessage } from "../lib/sandbox-tools"
 
@@ -67,7 +68,7 @@ test("SDK stream rejects malformed known chunks before they enter the chat", asy
           start(controller) {
             controller.enqueue({
               type: "data-turnUsage",
-              data: { ...usage, spent: -1 },
+              data: { ...usage, spent: -1, extra: "private rejected value" },
             })
             controller.close()
           },
@@ -76,6 +77,16 @@ test("SDK stream rejects malformed known chunks before they enter the chat", asy
   })
   await chat.sendMessage({ text: "test" })
   assert.equal(chat.status, "error")
+  assert.ok(chat.error)
+  assert.match(chat.error.message, /private rejected value/)
+  const safe = safeChatStreamError(chat.error)
+  assert.doesNotMatch(
+    safe.message + JSON.stringify(safe),
+    /private rejected value/
+  )
+  assert.equal(safe.cause, undefined)
+  const ordinary = new Error("usage limit")
+  assert.equal(safeChatStreamError(ordinary), ordinary)
   assert.equal(
     chat.messages.some((m) => m.parts.some((p) => p.type === "data-turnUsage")),
     false

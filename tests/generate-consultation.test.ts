@@ -164,3 +164,20 @@ test("parallel consultations recheck the shared allowance after metering, and ca
   await Promise.all([first, second, cancelled])
   assert.deepEqual(started, ["first", "second"])
 })
+
+test("a consultation with a rejected charge cannot return an answer", async () => {
+  await assert.rejects(
+    generateConsultation({
+      model: modelFor("Done"),
+      bot: { name: "Analyst", job: "Analyze", instructions: null },
+      prompt: "Check the numbers",
+      recentConversation: [],
+      tools: {},
+      signal: new AbortController().signal,
+      onUsage: async () => {
+        throw new Error("private ledger details")
+      },
+    }),
+    /^Error: Could not record model usage$/
+  )
+})

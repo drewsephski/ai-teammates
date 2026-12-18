@@ -1,3 +1,4 @@
+import { createStepAccounting } from "@/lib/step-accounting"
 import { observeModelStep } from "@/lib/model-telemetry"
 import {
   Output,
@@ -88,6 +89,7 @@ export async function checkComputerGesture({
       ],
     },
   ]
+  const accounting = createStepAccounting(onUsage)
   const result = streamText({
     model: model ?? chatModel(messages, { anthropic }),
     instructions: guardInstructions,
@@ -104,11 +106,13 @@ export async function checkComputerGesture({
     ]),
     onStepEnd: async (step) => {
       observeModelStep("guard", step)
-      return onUsage(step.usage, step.model.modelId)
+      return accounting.record(step.usage, step.model.modelId)
     },
   })
   // Output.object validates the JSON even when the provider stopped early.
-  if ((await result.finishReason) !== "stop")
+  const finishReason = await result.finishReason
+  accounting.assertRecorded()
+  if (finishReason !== "stop")
     throw new Error("Computer guard did not complete")
   return guardVerdict(await result.output)
 }

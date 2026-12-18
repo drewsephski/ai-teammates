@@ -1,3 +1,4 @@
+import { createStepAccounting } from "@/lib/step-accounting"
 import { observeModelStep } from "@/lib/model-telemetry"
 import {
   Output,
@@ -35,6 +36,7 @@ export async function generateChatFollowUps({
   signal: AbortSignal
   onUsage: (usage: LanguageModelUsage, modelId: string) => Promise<void>
 }) {
+  const accounting = createStepAccounting(onUsage)
   const result = streamText({
     model,
     instructions: followUpInstructions,
@@ -55,10 +57,11 @@ export async function generateChatFollowUps({
     abortSignal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     onStepEnd: async (step) => {
       observeModelStep("follow-ups", step)
-      return onUsage(step.usage, step.model.modelId)
+      return accounting.record(step.usage, step.model.modelId)
     },
   })
   const finishReason = await result.finishReason
+  accounting.assertRecorded()
   if (finishReason !== "stop")
     throw new Error(`Follow-up generation ended with ${finishReason}`)
   // Let the caller report invalid output instead of silently hiding failures.

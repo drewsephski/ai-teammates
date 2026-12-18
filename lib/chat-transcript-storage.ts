@@ -115,6 +115,12 @@ export function createChatTranscriptStorage(
           "Transcript save blocked after a failed load; start a new run"
         )
       }
+      // A bad snapshot must not replace the last readable conversation.
+      // Apply the same checks as load before touching attachments or cursors.
+      const messages = changeset.transcript.entries.map(
+        (entry) => entry.message
+      )
+      await assertChatMessages(messages)
       const values = {
         chatId: ctx.chatId,
         entries: changeset.transcript.entries,
@@ -129,12 +135,7 @@ export function createChatTranscriptStorage(
           .for("update")
         if (!liveChat) throw new Error("Chat not found")
         const ids = [
-          ...new Set(
-            chatAttachmentReferences(
-              changeset.transcript.entries.map((entry) => entry.message),
-              false
-            ).flat()
-          ),
+          ...new Set(chatAttachmentReferences(messages, false).flat()),
         ]
         if (ids.length)
           await tx

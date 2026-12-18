@@ -4,6 +4,7 @@ import { useChat } from "@ai-sdk/react"
 import {
   dataPartSchemas,
   messageMetadataSchema,
+  safeChatStreamError,
 } from "@/lib/chat-message-validation"
 import * as Sentry from "@sentry/nextjs"
 import type { TriggerChatTransport } from "@trigger.dev/sdk/chat"
@@ -271,7 +272,13 @@ function ChatMessages({
     transport: chatTransport,
     onFinish: ({ message, isAbort, isError, finishReason }) => {
       if (isAbort || isError) return
-      if (finishReason === "interrupted") {
+      if (
+        finishReason === "interrupted" ||
+        finishReason === "error" ||
+        message.parts.some(
+          (part) => part.type === "data-turnUsage" && part.data.failed
+        )
+      ) {
         setCompletion(undefined)
         toast.add({
           type: "error",
@@ -318,7 +325,8 @@ function ChatMessages({
       }
     },
     // The agent refuses a turn once the period's allowance is spent
-    onError: (error) => {
+    onError: (cause) => {
+      const error = safeChatStreamError(cause)
       setCompletion(undefined)
       if (error.message === USAGE_LIMIT_ERROR) return showUsageLimit("ai")
       if (
@@ -353,7 +361,6 @@ function ChatMessages({
       Sentry.logger.error("Chat reply failed", {
         "chat.id": chatId,
         "error.type": error.name,
-        "error.message": error.message,
       })
       toast.add({
         type: "error",

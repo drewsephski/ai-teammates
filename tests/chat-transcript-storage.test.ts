@@ -250,6 +250,36 @@ it("reads legacy history until Neon owns the chat, including empty history", asy
   assert.equal((await legacyStorage.load(scope)).messages.length, 2)
 })
 
+it("an invalid snapshot cannot overwrite the last readable transcript", async () => {
+  const chatId = "bad_snapshot"
+  await db
+    .insert(schema.chats)
+    .values({ id: chatId, userId: "storage_failure_user" })
+  await transcriptStorage.save(context(chatId), changeset(["original"]))
+  await assert.rejects(
+    transcriptStorage.save(context(chatId), {
+      ...changeset([]),
+      transcript: {
+        entries: [
+          {
+            id: "broken",
+            final: true,
+            message: {
+              id: "broken",
+              role: "assistant",
+              parts: [{ type: "data-turnUsage", data: { spent: -1 } }],
+            },
+          },
+        ],
+        state: null,
+      },
+    }),
+    /Invalid chat data/
+  )
+  const result = await transcriptStorage.load({ chatId, clientData: undefined })
+  assert.deepEqual(result.messages, [message("original")])
+})
+
 it("a malformed stored part blocks a tail-only save without erasing the document", async () => {
   const chatId = "invalid_stored_part"
   await db

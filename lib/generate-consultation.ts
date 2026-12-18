@@ -1,3 +1,4 @@
+import { createStepAccounting } from "@/lib/step-accounting"
 import { observeModelStep } from "@/lib/model-telemetry"
 import {
   streamText,
@@ -34,6 +35,7 @@ export async function generateConsultation({
   beforeStep?: () => Promise<void>
   onUsage: (usage: LanguageModelUsage, modelId: string) => Promise<void>
 }) {
+  const accounting = createStepAccounting(onUsage)
   const result = streamText({
     model,
     onError: reportModelStreamError,
@@ -52,6 +54,7 @@ export async function generateConsultation({
     stopWhen: isStepCount(3),
     prepareStep: async () => {
       signal.throwIfAborted()
+      accounting.assertRecorded()
       await beforeStep?.()
       return {}
     },
@@ -60,10 +63,11 @@ export async function generateConsultation({
     abortSignal: signal,
     onStepEnd: async (step) => {
       observeModelStep("consultation", step)
-      return onUsage(step.usage, step.model.modelId)
+      return accounting.record(step.usage, step.model.modelId)
     },
   })
   const answer = (await result.text).trim()
+  accounting.assertRecorded()
   if ((await result.finishReason) !== "stop" || !answer)
     throw new Error("Teammate consultation did not produce a complete answer")
   return answer

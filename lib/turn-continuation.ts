@@ -1,3 +1,5 @@
+import { isComputerBusy } from "./computer-lease-policy"
+
 // A turn that reaches its step or time cap while the bot is still working is
 // carried on by a server-sent "continue" message, so long tasks don't stop
 // midway. The AI allowance still bounds the work: the stop condition on spend
@@ -45,6 +47,23 @@ export function continuationMessageId(previousMessageId: string) {
   return `continue_${continuationDepth(previousMessageId) + 1}_${rootMessageId(previousMessageId)}`
 }
 
+// A computer lease can be revoked while a tool is running, after the
+// initial lease check. The SDK still sees a normal, completed tool result.
+export function stepWaitsForPerson(
+  results: readonly { toolName: string; output: unknown }[]
+) {
+  return results.some(
+    ({ toolName, output }) =>
+      toolName === "askUser" ||
+      (toolName === "requestSecret" &&
+        typeof output === "object" &&
+        output !== null &&
+        "state" in output &&
+        output.state === "requested") ||
+      (isComputerBusy(output) && output.heldBy === "you")
+  )
+}
+
 // Tool parts that end a turn on purpose: the bot is waiting on someone
 const PAUSING_PARTS = new Set([
   "tool-askUser",
@@ -62,6 +81,7 @@ export function shouldContinueTurn(turn: {
   // The person pressed Stop
   stopped: boolean
   approvalRequested: boolean
+  waitingForPerson: boolean
   // The turn ended because it spent what was left
   spendCapReached: boolean
   // Another bot held the computer, so carrying on would only wait again
@@ -78,6 +98,7 @@ export function shouldContinueTurn(turn: {
     !turn.failed &&
     !turn.stopped &&
     !turn.approvalRequested &&
+    !turn.waitingForPerson &&
     !turn.spendCapReached &&
     !turn.computerBusy &&
     turn.allowanceLeft &&

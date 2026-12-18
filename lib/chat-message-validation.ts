@@ -1,4 +1,4 @@
-import { safeValidateUIMessages } from "ai"
+import { AISDKError, safeValidateUIMessages } from "ai"
 import { z } from "zod"
 import { mentionsSchema } from "./composer"
 import { followUpsSchema } from "./chat-follow-ups"
@@ -58,4 +58,10 @@ export async function assertChatMessages(messages: unknown) {
         throw new Error("Invalid chat data")
     }
   }
+}
+
+// The SDK includes rejected metadata and data values in its error message.
+// Keep them out of diagnostics and connection-recovery classification.
+export function safeChatStreamError(error: Error) {
+  return AISDKError.isInstance(error) ? new Error("Invalid chat stream") : error
 }

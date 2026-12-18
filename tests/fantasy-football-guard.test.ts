@@ -119,3 +119,16 @@ test("an unreadable address cannot authorize an automatic move", async () => {
     false
   )
 })
+
+test("a successful guard verdict cannot authorize a gesture if metering failed", async () => {
+  await assert.rejects(
+    checkComputerGesture({
+      ...input,
+      model: modelFor(output),
+      onUsage: async () => {
+        throw new Error("private ledger details")
+      },
+    }),
+    /^Error: Could not record model usage$/
+  )
+})
