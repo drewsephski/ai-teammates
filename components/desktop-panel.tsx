@@ -4,6 +4,7 @@ import * as React from "react"
 import type RFB from "@novnc/novnc"
 import * as Sentry from "@sentry/nextjs"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { EllipsisIcon, MaximizeIcon, MonitorIcon } from "lucide-react"
 
 import {
@@ -21,6 +22,7 @@ import {
   showComputerClock,
 } from "@/components/computer-status"
 import { DesktopResetDialog } from "@/components/desktop-reset-dialog"
+import { useComputerResume } from "@/components/computer-resume-provider"
 import { AspectRatio } from "@/components/ui/aspect-ratio"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
@@ -136,6 +138,8 @@ function DesktopPanelProvider({
   chatId: string
   children: React.ReactNode
 }) {
+  const router = useRouter()
+  const resumeChannel = useComputerResume()
   const [open, setOpen] = React.useState(false)
   const [fullscreen, setFullscreen] = React.useState(false)
   const [status, setStatus] = React.useState<DesktopStatus>("idle")
@@ -221,6 +225,15 @@ function DesktopPanelProvider({
           viewerId: action === "take" ? viewerId.current : undefined,
           leaseId,
         })
+        if (result.ok && result.resumed) {
+          resumeChannel?.publish(result.resumed)
+          if (
+            result.resumed.chatId !== chatId &&
+            request === controlRequest.current &&
+            connectedRef.current
+          )
+            router.push(`/chats/${encodeURIComponent(result.resumed.chatId)}`)
+        }
         if (request !== controlRequest.current || !connectedRef.current) return
         if (!result.ok) {
           toast.add({
@@ -250,7 +263,7 @@ function DesktopPanelProvider({
         if (request === controlRequest.current) controlPending.current = null
       }
     },
-    [chatId, control?.leaseId, setInteractive]
+    [chatId, control?.leaseId, setInteractive, resumeChannel, router]
   )
 
   const connect = React.useCallback(

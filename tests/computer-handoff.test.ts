@@ -173,6 +173,7 @@ test("takeover belongs to the live viewer, and release and resume match the gran
           assert.equal(once, true)
           wakes.push({ chatId, botId, id: message.id })
           if (failWake) throw new Error("Synthetic append failure")
+          return { inputSeq: 73 }
         },
       })
 
@@ -299,11 +300,15 @@ test("takeover belongs to the live viewer, and release and resume match the gran
       true
     )
     failWake = false
-    await Promise.all([
+    const replies = await Promise.all([
       action("resume", { leaseId }),
       action("resume", { leaseId }),
     ])
-    await action("resume", { leaseId })
+    assert.deepEqual(
+      replies.flatMap((reply) => (reply.resumed ? [reply.resumed] : [])),
+      [{ chatId: agent.chatId, inputSeq: 73 }]
+    )
+    assert.equal((await action("resume", { leaseId })).resumed, undefined)
     const expected = {
       chatId: agent.chatId,
       botId: agent.botId,

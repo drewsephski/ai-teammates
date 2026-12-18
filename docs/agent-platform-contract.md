@@ -228,6 +228,8 @@ Installed builds keep calling `POST /api/v1/chats/:chatId/desktop`, which still 
 
 Send the reported `control.leaseId` with `release` or `resume`. An ordinary sign-in viewer can supply its own unique `leaseId` with `take` to hand back that same lease if the response is lost. When finishing sign-in, include the original `viewerId` with `release` to invalidate that viewer's pending take. Handback gives up control without posting a message. An interrupted task can still show Resume while the computer is free, until another task uses it. Resume clears the matching handoff before posting to the original chat and bot. Retries use the same message ID. If the post fails, the task can be retried while the computer is still free.
 
+A successful Resume adds `resumed: { chatId, inputSeq? }` to the response. The chat ID identifies the original interrupted conversation, which may differ from the desktop's chat. Clients use its input cursor to follow the reply without sending another message. Older clients can ignore this field.
+
 ### Phase 3: approvals
 
 `GET /api/v1/approvals` and `GET /api/v1/approvals/:id`: each approval gains:

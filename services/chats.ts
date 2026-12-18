@@ -41,6 +41,7 @@ import {
   computerControlActionSchema,
   RESUME_TASK_TEXT,
   type ComputerControlAction,
+  type ComputerControlResult,
 } from "@/lib/computer-control-policy"
 import {
   endDesktopViewerControl,
@@ -293,7 +294,7 @@ export async function setComputerControl(
     cancelRun?: (runId: string) => Promise<void>
     postMessage?: typeof postChatMessage
   } = {}
-) {
+): Promise<ComputerControlResult> {
   await ownedChat(userId, chatId)
   const {
     action: chosen,
@@ -343,19 +344,24 @@ export async function setComputerControl(
     // human lease, and the bot's first computer call would stop if it saw one.
     if (!(await releaseComputerLease(userId, claimed.resumingKey)))
       return { control: await readComputerControl(userId) }
+    let inputSeq: number | undefined
     try {
-      await (deps.postMessage ?? postChatMessage)(
+      const dispatched = await (deps.postMessage ?? postChatMessage)(
         claimed.chatId,
         { id: claimed.messageId, text: RESUME_TASK_TEXT },
         { botId: claimed.botId ?? undefined, once: true }
       )
+      inputSeq = dispatched?.inputSeq
     } catch (error) {
       await restoreHumanResume(userId, claimed).catch((restoreError: unknown) =>
         Sentry.captureException(restoreError, { extra: { chatId } })
       )
       throw error
     }
-    return { control: await readComputerControl(userId) }
+    return {
+      control: await readComputerControl(userId),
+      resumed: { chatId: claimed.chatId, inputSeq },
+    }
   }
   return { control: await readComputerControl(userId) }
 }

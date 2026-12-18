@@ -15,6 +15,11 @@ import {
 import { useChatSession } from "../hooks/use-chat-session"
 import { useResumeChatStream } from "../hooks/use-resume-chat-stream"
 import { useApprovalConfirmation } from "../hooks/use-approval-confirmation"
+import {
+  ComputerResumeProvider,
+  useComputerResume,
+  useComputerResumeConfirmation,
+} from "../components/computer-resume-provider"
 import { navigationChatTransport } from "../lib/chat-transport"
 import { chatActivity } from "../lib/chat-activity"
 import { seenMessageIds } from "../lib/chat-receipts"
@@ -96,6 +101,7 @@ function Messages({
     busy: status === "streaming" || status === "submitted",
     onMissingCursor: () => {},
   })
+  useComputerResumeConfirmation(chatId, confirm)
   const activity = chatActivity(messages, status, {
     botIds: ["scout"],
     fallbackBotId: "scout",
@@ -157,6 +163,56 @@ test("an approval wakes a settled open chat and displays the confirmation withou
       "viewing a confirmation must not resend a message or action"
     )
     assert.equal(server.connections.length, 2)
+  } finally {
+    transport.dispose()
+  }
+})
+
+function ResumeFixtureButton() {
+  const channel = useComputerResume()!
+  return (
+    <button
+      onClick={() => channel.publish({ chatId: "research", inputSeq: 7 })}
+    >
+      Resume task
+    </button>
+  )
+}
+
+test("a desktop Resume attaches a settled chat to its server-started reply once", async () => {
+  const server = new ChatServer()
+  server.recordHeaders = true
+  const transport = transportFor(server)
+  try {
+    const view = render(
+      <StrictMode>
+        <ComputerResumeProvider>
+          <ResumeFixtureButton />
+          <Conversation server={server} transport={transport} />
+        </ComputerResumeProvider>
+      </StrictMode>
+    )
+    await view.findByRole("button", { name: "Confirm action" })
+    await waitFor(() => assert.equal(server.connections.length, 1))
+    await act(async () => {
+      server.turnComplete(6)
+      server.begin("Synthetic task resumed", "resumed-answer")
+      fireEvent.click(view.getByRole("button", { name: "Resume task" }))
+      fireEvent.click(view.getByRole("button", { name: "Resume task" }))
+    })
+    await waitFor(() =>
+      assert.match(
+        view.getByLabelText("Reply").textContent ?? "",
+        /Synthetic task resumed/
+      )
+    )
+    await act(async () => server.finish("Synthetic task resumed. Finished.", 7))
+    await waitFor(() =>
+      assert.equal(view.getByLabelText("Progress").textContent, "idle")
+    )
+    assert.equal(server.inputs.length, 0)
+    assert.equal(server.connections.length, 2)
+    assert.equal(server.connections.at(-1)?.chatId, "research")
   } finally {
     transport.dispose()
   }

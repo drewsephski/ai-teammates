@@ -5,6 +5,7 @@ import type { ChatUIMessage } from "../../lib/sandbox-tools"
 type Record = {
   id: number
   chunk: UIMessageChunk | { type: "trigger:turn-complete" }
+  headers?: [string, string][]
 }
 
 // In-memory durable session at the network seam; the actual SDK still parses SSE.
@@ -17,6 +18,7 @@ export class ChatServer {
   savedCursor?: string
   settled = true
   starts = 0
+  recordHeaders = false
   private answerId = "answer"
 
   loadTranscript = async () => ({
@@ -30,13 +32,30 @@ export class ChatServer {
   }
 
   private encode(record: Record) {
+    if (this.recordHeaders) {
+      const batch = {
+        records: [
+          {
+            seq_num: record.id,
+            timestamp: Date.now(),
+            body: record.headers
+              ? ""
+              : JSON.stringify({ data: record.chunk, id: `part-${record.id}` }),
+            headers: record.headers ?? [],
+          },
+        ],
+      }
+      return new TextEncoder().encode(
+        `event: batch\ndata: ${JSON.stringify(batch)}\n\n`
+      )
+    }
     return new TextEncoder().encode(
       `id: ${record.id}\ndata: ${JSON.stringify(record.chunk)}\n\n`
     )
   }
 
-  write(chunk: Record["chunk"]) {
-    const record = { id: this.records.length + 1, chunk }
+  write(chunk: Record["chunk"], headers?: Record["headers"]) {
+    const record = { id: this.records.length + 1, chunk, headers }
     this.records.push(record)
     for (const reader of this.readers) reader.enqueue(this.encode(record))
   }
@@ -49,11 +68,19 @@ export class ChatServer {
     this.write({ type: "text-delta", id: "text", delta: text })
   }
 
-  finish(text = "Still researching. Finished.") {
+  turnComplete(inputSeq: number) {
+    this.write({ type: "trigger:turn-complete" }, [
+      ["trigger-control", "turn-complete"],
+      ["session-in-event-id", String(inputSeq)],
+    ])
+  }
+
+  finish(text = "Still researching. Finished.", inputSeq?: number) {
     this.write({ type: "text-delta", id: "text", delta: ". Finished." })
     this.write({ type: "text-end", id: "text" })
     this.write({ type: "finish" })
-    this.write({ type: "trigger:turn-complete" })
+    if (inputSeq === undefined) this.write({ type: "trigger:turn-complete" })
+    else this.turnComplete(inputSeq)
     this.messages.push({
       id: this.answerId,
       role: "assistant",
@@ -107,6 +134,7 @@ export class ChatServer {
     return new Response(body, {
       headers: {
         "content-type": "text/event-stream",
+        ...(this.recordHeaders && { "X-Stream-Version": "v2" }),
         ...(settled && { "X-Session-Settled": "true" }),
       },
     })

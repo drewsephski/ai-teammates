@@ -42,6 +42,16 @@ export type ComputerControl = {
   leaseId?: string
 }
 
+export type ComputerResume = {
+  chatId: string
+  inputSeq?: number
+}
+
+export type ComputerControlResult = {
+  control: ComputerControl
+  resumed?: ComputerResume
+}
+
 export type HumanLeaseMode = "idle" | "interrupted" | "released" | "resuming"
 
 // Token is one takeover. Resume uses it as the chat message id, so a repeat

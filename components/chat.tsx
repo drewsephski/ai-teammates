@@ -88,6 +88,7 @@ import { useSignedInAction } from "@/hooks/use-signed-in-action"
 import { resumeAfterWake } from "@/hooks/app-connection-channel"
 import { useResumeChatStream } from "@/hooks/use-resume-chat-stream"
 import { useApprovalConfirmation } from "@/hooks/use-approval-confirmation"
+import { useComputerResumeConfirmation } from "@/components/computer-resume-provider"
 import { navigationChatTransport } from "@/lib/chat-transport"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
 import type { chatAgent } from "@/trigger/chat"
@@ -430,6 +431,7 @@ function ChatMessages({
         description: "Refresh the page to see its reply.",
       }),
   })
+  useComputerResumeConfirmation(chatId, confirmApproval)
   const followUps =
     status === "ready" && !pendingQuestion && !pendingSecret && !setupStopped
       ? latestFollowUps(visibleMessages)
