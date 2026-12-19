@@ -51,7 +51,7 @@ export function SiteInput({ onAdd }: { onAdd: (site: string) => void }) {
       {error && <FieldError>{error}</FieldError>}
       <p className="text-sm text-muted-foreground">
         Your bot opens this site in the cloud computer’s browser. You sign in
-        there yourself. This uses computer time and no app slot.
+        there yourself. This uses computer time.
       </p>
     </Field>
   )

@@ -214,24 +214,20 @@ test("selected catalog apps and browser-only sites survive navigation and the ro
   assert.deepEqual(calls[0].answers.sites, ["Portal"])
   assert.match(calls[0].bot.instructions, /Airtable.*Portal/)
 })
-test("Free counts existing and pending toolkits once, blocks a fourth and still finishes", async () => {
+test("Free accepts a fourth app including existing and pending connections", async () => {
   const { calls } = setup({ active: ["gmail"], occupied: ["gmail", "github"] })
   toApps()
   await screen.findByText("Gmail")
   click("Gmail")
   click("Slack")
   click("Notion")
-  assert.ok(screen.getByText(/App limit reached/))
-  assert.equal(
-    screen.getByRole("link", { name: "upgrade to Pro" }).getAttribute("href"),
-    "/pricing"
-  )
+  assert.ok(screen.getByText(/4 apps · Unlimited connections/))
   review()
   click("Run it now")
   await waitFor(() => assert.equal(calls.length, 1))
   assert.deepEqual(
     calls[0].answers.apps.map((app) => app.slug),
-    ["gmail", "slack"]
+    ["gmail", "slack", "notion"]
   )
 })
 test("failed OAuth still creates the bot, sign-in waits for confirmation", async () => {

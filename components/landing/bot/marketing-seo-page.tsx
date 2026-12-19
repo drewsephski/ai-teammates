@@ -16,6 +16,7 @@ import { planLimits } from "@/lib/billing-policy"
 import {
   marketingUpdated,
   productName,
+  freePlanBasics,
   publicPlans,
   siteUrl,
 } from "@/lib/marketing/site"
@@ -327,9 +328,9 @@ export function MarketingSeoPage({
           <div className={page.finalCopy}>
             <h2 id="start-title">Try an AI teammate</h2>
             <p>
-              Start free with one Bot and one connected app. Pro is $
-              {publicPlans[1].price} a month for up to {planLimits.paid.bots}{" "}
-              Bots and {planLimits.paid.sandbox / 3600} hours of computer time.{" "}
+              Start free with {freePlanBasics}. Pro is ${publicPlans[1].price} a
+              month for up to {planLimits.paid.bots} Bots and{" "}
+              {planLimits.paid.sandbox / 3600} hours of computer time.{" "}
               <Link href="/ai-agent-human-approval">
                 App writes wait for approval unless an eligible rule allows
                 them.

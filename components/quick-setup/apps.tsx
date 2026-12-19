@@ -87,7 +87,7 @@ export function SetupApps({
     <div role="status" className="text-sm text-muted-foreground">
       {Number.isFinite(limit)
         ? `${count} of ${limit} app slots used`
-        : `${count} apps · Pro`}
+        : `${count} ${count === 1 ? "app" : "apps"} · Unlimited connections`}
       {count >= limit && (
         <span>
           {" "}

@@ -32,6 +32,7 @@ import {
 import {
   marketingUpdated,
   productName,
+  freePlanBasics,
   publicPlans,
   siteUrl,
 } from "@/lib/marketing/site"
@@ -265,7 +266,7 @@ export default async function HowItWorksPage() {
 
         <section className={page.final} aria-labelledby="start-title">
           <h2 id="start-title">Give your first Bot a job</h2>
-          <p>Start free with one Bot and one connected app.</p>
+          <p>Start free with {freePlanBasics}.</p>
           <div className={styles.actions}>
             <Link href={startHref} prefetch={false} className={styles.button}>
               Get started

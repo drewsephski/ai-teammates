@@ -105,7 +105,7 @@ test("the search limit never exceeds the catalog page size", async () => {
   assert.deepEqual(calls.search, [MAX_CATALOG_PAGE])
 })
 
-test("the free plan blocks other apps once three are connected", async () => {
+test("Free still offers new connections after three apps", async () => {
   const { value } = deps({
     plan: "free",
     connected: [
@@ -115,7 +115,7 @@ test("the free plan blocks other apps once three are connected", async () => {
     ],
   })
   const result = await findApps("u", { query: "a", limit: 5 }, value)
-  assert.equal(result.apps[0].blockedByPlan, true)
+  assert.equal(result.apps[0].blockedByPlan, false)
 })
 
 test("an unconfigured server reports it without calling Composio", async () => {
@@ -139,7 +139,7 @@ test("prepareAppConnection uses the catalog's name and logo, not the model's", a
   )
 })
 
-test("prepareAppConnection reports the plan-limit state", async () => {
+test("prepareAppConnection offers a fourth connection on Free", async () => {
   const { value } = deps({
     plan: "free",
     connected: [
@@ -153,7 +153,7 @@ test("prepareAppConnection reports the plan-limit state", async () => {
     { toolkit: "googlesheets", name: "Google Sheets" },
     value
   )
-  assert.equal(card.state, "planLimit")
+  assert.equal(card.state, "connect")
 })
 
 test("prepareAppConnection refuses unknown, custom-auth and connected apps", async () => {
@@ -421,7 +421,7 @@ test("setup offers hosted API keys and OAuth in order, skipping unknown, public 
   )
 })
 
-test("setup preserves reconnect and plan limits and skips unsupported custom auth", async () => {
+test("setup preserves reconnect and unlimited connections and skips unsupported custom auth", async () => {
   const { value } = deps({
     plan: "free",
     connected: ["gmail", "a", "b"].map((toolkit) => ({ toolkit, id: toolkit })),
@@ -446,7 +446,7 @@ test("setup preserves reconnect and plan limits and skips unsupported custom aut
       {
         toolkit: "firecrawl",
         name: "Firecrawl",
-        state: "planLimit",
+        state: "connect",
         logo: null,
       },
     ]

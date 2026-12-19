@@ -17,13 +17,7 @@ import {
   breadcrumbJsonLd,
   pageMetadata,
 } from "@/lib/marketing/content"
-import { countWord, planLimits } from "@/lib/billing-policy"
-import {
-  createBotHref,
-  marketingUpdated,
-  proTrial,
-  siteUrl,
-} from "@/lib/marketing/site"
+import { createBotHref, marketingUpdated, siteUrl } from "@/lib/marketing/site"
 import { faqPageJsonLd } from "@/lib/marketing/json-ld"
 import { roleWalkthroughFor } from "@/lib/marketing/role-walkthroughs"
 import { RoleWalkthroughPlayer } from "@/components/role-walkthrough-player"
@@ -222,21 +216,9 @@ export default async function UseCasePage({ params }: Props) {
         <section className={page.section} aria-labelledby="setup-title">
           <h2 id="setup-title">Apps and schedule</h2>
           <p>
-            {useCase.apps.length > planLimits.free.apps ? (
-              <>
-                This starter prompt uses {useCase.apps.length} connected apps
-                and needs Pro, which starts with a {proTrial}. To try the free
-                plan, narrow it to {countWord(planLimits.free.apps)} connected
-                apps.
-              </>
-            ) : (
-              <>
-                This starter prompt uses {useCase.apps.length} connected{" "}
-                {useCase.apps.length === 1 ? "app" : "apps"}, which fits the
-                free plan.
-              </>
-            )}{" "}
-            <Link href="/#pricing">Compare plan limits</Link>.
+            This starter prompt uses {useCase.apps.length} connected{" "}
+            {useCase.apps.length === 1 ? "app" : "apps"}. You can connect them
+            on the free plan. <Link href="/#pricing">Compare plan limits</Link>.
           </p>
           <dl className={page.facts}>
             <div>

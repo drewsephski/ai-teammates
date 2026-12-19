@@ -172,7 +172,7 @@ test("another user's tools and a new turn cannot reuse a prior discovery", async
   }
 })
 
-test("a downgrade between discovery and execution blocks an app past the free plan's three", async () => {
+test("a downgrade between discovery and execution keeps the fourth app available", async () => {
   let paid = true
   let executed = false
   const accounts = [
@@ -193,16 +193,11 @@ test("a downgrade between discovery and execution blocks an app past the free pl
   )
   await tools.searchAppTools.execute!({ query: "Read issue" }, options)
   paid = false
-  assert.match(
-    String(
-      await tools.executeAppTool.execute!(
-        { slug: "GITHUB_GET_ISSUE", arguments: {} },
-        options
-      )
-    ),
-    /no longer connected/
+  await tools.executeAppTool.execute!(
+    { slug: "GITHUB_GET_ISSUE", arguments: {} },
+    options
   )
-  assert.equal(executed, false)
+  assert.equal(executed, true)
 })
 
 const sendDraft = {

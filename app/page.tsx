@@ -20,6 +20,7 @@ import { BotFaq } from "@/components/landing/bot/faq"
 import { FeatureVote } from "@/components/landing/bot/feature-vote"
 import { HowItWorksSteps } from "@/components/landing/bot/how-it-works-steps"
 import { GetStartedButton } from "@/components/landing/bot/get-started-button"
+import { AccountPricing } from "@/components/account-pricing"
 import { LandingPricing } from "@/components/landing/pricing"
 import { HalftoneWordmark } from "@/components/landing/halftone-wordmark-footer"
 import styles from "@/components/landing/bot/bot-landing.module.css"
@@ -31,13 +32,7 @@ import { pulseName, pulsePath } from "@/lib/marketing/pulse"
 import { guidePages } from "@/lib/marketing/seo-pages"
 import { useCases } from "@/app/use-cases/use-cases-data"
 import { loadFeatureVotes } from "@/queries/feature-votes"
-import {
-  brandName,
-  freePlanIncludes,
-  proTrial,
-  siteDescription,
-  socialImage,
-} from "@/lib/marketing/site"
+import { brandName, siteDescription, socialImage } from "@/lib/marketing/site"
 
 const botFont = localFont({
   src: "../public/landing/bot/display.woff2",
@@ -194,13 +189,12 @@ export default async function LandingPage() {
             <h2 id="pricing-title">Pricing</h2>
           </div>
           <div className={styles.plans}>
-            <LandingPricing />
+            {isAuthenticated ? <AccountPricing /> : <LandingPricing />}
           </div>
           <p className={styles.pricingNote}>
-            Start free with {freePlanIncludes}. Try Pro with a {proTrial}
-            for hours of computer time. Founding offer: the first 50 new Pro
-            subscribers can use code <strong>FOUNDING50</strong> to pay $8/month
-            instead of $20 for as long as they stay on Pro.{" "}
+            The first 50 new Pro subscribers can use code{" "}
+            <strong>FOUNDING50</strong> to pay $8/month instead of $20 for as
+            long as they stay on Pro.{" "}
             <Link href={appHref("/usage")} prefetch={false}>
               View your usage <ArrowUpRightIcon size={13} className="inline" />
             </Link>

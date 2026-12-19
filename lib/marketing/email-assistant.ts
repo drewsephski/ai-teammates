@@ -61,7 +61,7 @@ export const emailAssistantPage: MarketingPage = {
   faqs: [
     [
       "Can I try Gmail on the free plan?",
-      `Yes. The free plan includes ${freePlanIncludes}, so Gmail, Slack and Google Calendar all fit. Pro adds more Bots, unlimited apps and hours of computer time, and it starts with a ${proTrial}.`,
+      `Yes. The free plan includes ${freePlanIncludes}, so Gmail, Slack and Google Calendar all fit. Pro adds more Bots and hours of computer time, and it starts with a ${proTrial}.`,
     ],
     [
       "Will it send email without asking?",

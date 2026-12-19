@@ -194,7 +194,7 @@ test("reopening and retrying a gift return the saved mobile chats in gift order 
   assert.deepEqual(await listChats(owner), [])
 })
 
-test("a gift supports a large starter team, another bot and unrestricted app connections until revoked", async () => {
+test("revoking a gift restricts the larger team but keeps all apps available", async () => {
   const userId = "large-gift"
   await db
     .insert(accountPlans)
@@ -227,14 +227,9 @@ test("a gift supports a large starter team, another bot and unrestricted app con
 
   await service.revokeGift(gift.id)
   const reverted = await usage.getAccountPlan(userId)
-  assert.throws(
-    () => assertAppCapacity(reverted.tier, apps.slice(0, 3), "notion"),
-    /free plan/
-  )
-  assert.equal(
-    allowedAppAccounts(reverted.tier, apps).length,
-    planLimits.free.apps
-  )
+  assert.equal(reverted.tier, "free")
+  assertAppCapacity(reverted.tier, apps.slice(0, 3), "notion")
+  assert.deepEqual(allowedAppAccounts(reverted.tier, apps), apps)
   await assert.rejects(assertBotAccess(userId, result.bot.id), /free plan/)
 })
 

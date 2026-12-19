@@ -13,7 +13,12 @@ export const PRO_TRIAL_DAYS = 7
 export const FREE_SANDBOX_SECONDS = 20 * 60
 
 export const planLimits = {
-  free: { ai: 1_000_000, sandbox: FREE_SANDBOX_SECONDS, bots: 3, apps: 3 },
+  free: {
+    ai: 5_000_000,
+    sandbox: FREE_SANDBOX_SECONDS,
+    bots: 3,
+    apps: Infinity,
+  },
   paid: {
     ai: 10_000_000,
     sandbox: 50 * 60 * 60,
@@ -27,10 +32,10 @@ const words = ["zero", "one", "two", "three", "four", "five", "six", "seven"]
 // "three": small counts spelled out for sentences
 export const countWord = (count: number) => words[count] ?? String(count)
 
-// "one bot", "three connected apps"
+// "one bot", "unlimited connected apps"
 export function planCount(count: number, singular: string, plural?: string) {
   const noun = count === 1 ? singular : (plural ?? `${singular}s`)
-  return `${countWord(count)} ${noun}`
+  return `${count === Infinity ? "unlimited" : countWord(count)} ${noun}`
 }
 
 // The upgrade sentence must stay separate and say "Krafty": installed iPhone
@@ -40,7 +45,8 @@ export const FREE_BOT_LIMIT_ERROR = `The free plan includes ${planCount(planLimi
 // Legacy API error retained for older clients; deletion now cancels subscriptions.
 export const ACTIVE_PLAN_ERROR =
   "Cancel your paid plan on kraftybot.app before deleting your account."
-export const FREE_APP_LIMIT_ERROR = `The free plan includes ${planCount(planLimits.free.apps, "connected app")}. Disconnect one to connect another. Upgrade your Krafty plan for more.`
+// Retain the limit error for older connection responses.
+export const FREE_APP_LIMIT_ERROR = "Connected app limit reached."
 
 // The free plan's current period: this calendar month, UTC
 export function freePeriod(now = Date.now()) {
@@ -104,6 +110,7 @@ export function assertAppCapacity(
   accounts: { toolkit: string }[],
   toolkit: string
 ) {
+  if (planLimits[tier].apps === Infinity) return
   const apps = new Set(accounts.map((account) => account.toolkit))
   if (!apps.has(toolkit) && apps.size >= planLimits[tier].apps)
     throw new Error(FREE_APP_LIMIT_ERROR)
@@ -114,6 +121,7 @@ export function allowedAppAccounts<T extends { toolkit: string }>(
   tier: PlanTier,
   accounts: T[]
 ) {
+  if (planLimits[tier].apps === Infinity) return accounts
   const apps = [...new Set(accounts.map((account) => account.toolkit))].slice(
     0,
     planLimits[tier].apps

@@ -1,10 +1,5 @@
 import { APPROVAL_TTL_MS, SELF_EMAILS_PER_TURN } from "@/lib/approval-policy"
-import {
-  countWord,
-  planCount,
-  planLimits,
-  PRO_TRIAL_DAYS,
-} from "@/lib/billing-policy"
+import { planCount, planLimits, PRO_TRIAL_DAYS } from "@/lib/billing-policy"
 import { composerCommands } from "@/lib/composer"
 import { LEASE_WAIT_MS } from "@/lib/computer-lease-policy"
 import { FREE_RETENTION_DAYS } from "@/lib/computer-retention-policy"
@@ -399,7 +394,7 @@ export const helpTopics: readonly HelpTopic[] = [
         id: "limits",
         title: "Plan limits",
         body: [
-          `The free plan includes ${freeApps}; Pro has no limit. To connect another app when the free plan's are in use, disconnect one first. If you go back to the free plan with more apps connected, Bots can use only ${countWord(planLimits.free.apps)} of them.`,
+          `Free and Pro both include ${freeApps}. Switching plans keeps your connections in place.`,
         ],
       },
       {
@@ -414,7 +409,7 @@ export const helpTopics: readonly HelpTopic[] = [
     faqs: [
       [
         "Can I connect two accounts of the same app?",
-        "Yes. The free plan's limit counts apps, not accounts, so two Gmail accounts count as one app.",
+        "Yes. For example, you can connect two Gmail accounts and tell your Bot which one to use.",
       ],
       [
         "Does disconnecting undo what a Bot already did?",
@@ -534,7 +529,7 @@ export const helpTopics: readonly HelpTopic[] = [
         body: [
           'The easiest way is to ask the Bot in its chat, for example: "Every weekday at 8:00, check my inbox for invoices and list them here." It saves the routine and tells you when the first run is. One-off routines and routines started by an app are made this way.',
           "You can also open Activity and select New routine under Routines. Pick the Bot, name the routine, write what it should do each time, choose At a set time or Every few hours, and set the timezone.",
-          `The free plan includes ${ROUTINE_LIMITS.free} routine. Pro allows up to ${ROUTINE_LIMITS.paid}.`,
+          `The free plan includes ${planCount(ROUTINE_LIMITS.free, "routine")}. Pro allows up to ${ROUTINE_LIMITS.paid}.`,
         ],
       },
       {
@@ -751,7 +746,7 @@ export const helpTopics: readonly HelpTopic[] = [
         title: "Upgrade, change or cancel",
         body: [
           "Open Plans & billing in the sidebar to upgrade, change or cancel your plan. Checkout happens on that page.",
-          `If you cancel Pro, you keep it until the end of the period you paid for. Then the free limits apply: only your first ${freeBots} work, Bots can use ${freeApps}, and the free monthly allowances apply.`,
+          `If you cancel Pro, you keep it until the end of the period you paid for. After that, your first ${freeBots} can still use all your connected apps. Your usage limits switch to the free monthly allowances.`,
           "Deleting your account cancels your subscription first.",
           `Bots don't handle billing in chat. For a billing question, email ${supportEmail}.`,
         ],

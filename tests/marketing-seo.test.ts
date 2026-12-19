@@ -240,13 +240,17 @@ describe("public pages for search and AI answers", () => {
   it("lists both plans and their limits in pricing.md", () => {
     const pricing = pricingMarkdown()
     assert.ok(pricing.includes("## Free"))
+    assert.ok(pricing.includes("Up to 3 bots"))
+    assert.ok(pricing.includes("Unlimited connected apps"))
+    assert.ok(pricing.includes("$5 in credits each month"))
+    assert.doesNotMatch(pricing, /Infinity|\$10\b|three connected apps/i)
     assert.ok(pricing.includes("$20 per month"))
     assert.ok(pricing.includes(`Up to ${planLimits.paid.bots} bots`))
     assert.ok(pricing.includes(`${PRO_TRIAL_DAYS}-day free trial`))
     assert.ok(llmsTxt().includes("https://kraftybot.app/pricing.md"))
   })
 
-  it("never quotes the AI allowance in dollars or calls the free plan one-time", () => {
+  it("never quotes the Pro AI allowance in dollars or calls the free plan one-time", () => {
     const published = [
       pricingMarkdown(),
       llmsFullTxt(),

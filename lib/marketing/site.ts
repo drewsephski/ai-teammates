@@ -1,4 +1,5 @@
 import { planCount, planLimits, PRO_TRIAL_DAYS } from "@/lib/billing-policy"
+import { FREE_MEMORY_LIMIT } from "@/lib/memory-policy"
 import { ROUTINE_LIMITS } from "@/lib/routine-policy"
 
 export const siteUrl = "https://kraftybot.app"
@@ -50,7 +51,7 @@ export const brandLocation = {
  * Bump when the public marketing pages change meaningfully so the sitemap's
  * lastmod stays honest.
  */
-export const marketingUpdated = "2026-11-01"
+export const marketingUpdated = "2026-12-19"
 
 /**
  * Where a "Create this Bot" link on a public page goes. The workspace opens a
@@ -65,6 +66,12 @@ export function createBotHref(templateId: string, isAuthenticated: boolean) {
 
 const free = planLimits.free
 const paid = planLimits.paid
+function connectedApps(limit: number) {
+  return planCount(limit, "connected app").replace(/^./, (c) => c.toUpperCase())
+}
+
+const monthlyCredits = `$${free.ai / 1_000_000} in credits`
+export const freePlanBasics = `up to ${free.bots} bots and ${planCount(free.apps, "connected app")}`
 
 /** The free plan's computer time each month, in minutes. */
 export const freeComputerMinutes = free.sandbox / 60
@@ -76,10 +83,10 @@ export const proTrial = `${PRO_TRIAL_DAYS}-day free trial`
  * What the free plan includes, as one phrase for sentences. Derived from
  * billing-policy so the pages can't drift from the limits.
  */
-export const freePlanIncludes = `${planCount(free.bots, "bot")}, ${planCount(free.apps, "connected app")} and ${planCount(ROUTINE_LIMITS.free, "routine")}, with AI usage and ${freeComputerMinutes} minutes of computer time that renew every month`
+export const freePlanIncludes = `${freePlanBasics}, plus ${planCount(ROUTINE_LIMITS.free, "routine")}, ${monthlyCredits} and ${freeComputerMinutes} minutes of computer time each month`
 
 /** What Pro includes, as one phrase for sentences. */
-export const proPlanIncludes = `up to ${paid.bots} bots, unlimited connected apps, up to ${ROUTINE_LIMITS.paid} routines, and ${paid.sandbox / 3600} hours of cloud computer time each billing period`
+export const proPlanIncludes = `up to ${paid.bots} bots, ${planCount(paid.apps, "connected app")}, up to ${ROUTINE_LIMITS.paid} routines, and ${paid.sandbox / 3600} hours of cloud computer time each billing period`
 
 /** Both plans in two sentences, for pages that answer "what does it cost?". */
 export const plansSentence = `The free plan includes ${freePlanIncludes}. Pro is $20 a month for ${proPlanIncludes}, and it starts with a ${proTrial}.`
@@ -90,28 +97,29 @@ export const publicPlans = [
     name: "Free",
     price: 0,
     period: null,
-    summary: "Put Bots to work for free, every month.",
+    summary:
+      "Use credits for AI replies and web searches. They renew on the first of each month.",
     features: [
-      `${free.bots} bots`,
-      `${free.apps} connected apps`,
-      `${ROUTINE_LIMITS.free} routines`,
-      "AI usage that renews every month",
+      `Up to ${free.bots} bots`,
+      connectedApps(free.apps),
+      `${monthlyCredits} each month`,
       `${freeComputerMinutes} minutes of computer time each month`,
-      "Built-in web research",
+      `Up to ${ROUTINE_LIMITS.free} routines`,
+      `Up to ${FREE_MEMORY_LIMIT} saved memories`,
     ],
   },
   {
     name: "Pro",
     price: 20,
     period: "month",
-    summary: `Start with a ${proTrial}. More Bots, more apps, and hours of computer time.`,
+    summary: `Start with a ${proTrial}. Cancel before it ends to avoid being charged.`,
     features: [
       `Up to ${paid.bots} bots`,
-      "Unlimited connected apps",
+      connectedApps(paid.apps),
+      "Group chats and bot handoffs",
+      `${paid.sandbox / 3600} hours of computer time each month`,
       `Up to ${ROUTINE_LIMITS.paid} routines`,
-      "More AI usage, renewed each billing period",
-      `${paid.sandbox / 3600} hours of cloud computer time each billing period`,
-      "Persistent computers, memory, and group chats",
+      "Unlimited saved memories",
     ],
   },
 ] as const

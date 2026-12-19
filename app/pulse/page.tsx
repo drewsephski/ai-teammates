@@ -247,7 +247,7 @@ export default async function PulsePage() {
                 Connect more apps when the weekly report works, such as Google
                 Calendar for milestones or Slack for a status post.
               </p>
-              <small>Free plan, up to {planLimits.free.apps} apps</small>
+              <small>Unlimited app connections on Free</small>
             </article>
           </div>
         </section>

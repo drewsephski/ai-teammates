@@ -30,7 +30,11 @@ import {
   requestApproval,
 } from "@/lib/approvals"
 import { createSessionRuntime } from "@/lib/connector-session"
-import { allowedAppAccounts, assertAppCapacity } from "@/lib/billing-policy"
+import {
+  allowedAppAccounts,
+  assertAppCapacity,
+  planLimits,
+} from "@/lib/billing-policy"
 import { getAccountPlan } from "@/lib/usage"
 import { withSandboxLock } from "@/lib/sandbox-lock"
 import {
@@ -226,7 +230,7 @@ export async function authorizeConnector(
 ) {
   return withSandboxLock(`connections:${userId}`, async () => {
     const plan = await getAccountPlan(userId)
-    if (plan.tier === "free") {
+    if (Number.isFinite(planLimits[plan.tier].apps)) {
       const accounts = await connectorSlots(userId)
       assertAppCapacity(plan.tier, accounts, toolkit)
     }

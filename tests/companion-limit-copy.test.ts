@@ -1,10 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import {
-  FREE_APP_LIMIT_ERROR,
-  FREE_BOT_LIMIT_ERROR,
-} from "../lib/billing-policy"
+import { FREE_BOT_LIMIT_ERROR } from "../lib/billing-policy"
 import { ROUTINE_LIMIT_ERROR } from "../lib/routine-policy"
 import { computerTimeUsedUpMessage } from "../lib/sandbox-policy"
 
@@ -36,10 +33,6 @@ function installedCompanionText(text: string) {
 test("installed iPhone builds strip the purchase prompt from every free-plan limit", () => {
   const cases: [string, string][] = [
     [FREE_BOT_LIMIT_ERROR, "The free plan includes three bots."],
-    [
-      FREE_APP_LIMIT_ERROR,
-      "The free plan includes three connected apps. Disconnect one to connect another.",
-    ],
     [ROUTINE_LIMIT_ERROR, "The free plan includes three routines."],
     [
       computerTimeUsedUpMessage("free"),

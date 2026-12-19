@@ -134,7 +134,7 @@ export function buildChatInstructions(
         ]),
     ...(!paid
       ? [
-          `The person is on the free plan: ${planCount(planLimits.free.bots, "bot")}, ${planCount(planLimits.free.apps, "connected app")} and ${planCount(ROUTINE_LIMITS.free, "routine")}, with AI usage and ${planLimits.free.sandbox / 60} minutes of computer time that renew on the 1st of every month. You can find and connect apps from chat with findApps and an askUser connect card (when their app slots are taken, the card says so). Creating teammates from chat, consultation and group work need a paid plan; do not claim those capabilities.`,
+          `The person is on the free plan: ${planCount(planLimits.free.bots, "bot")}, ${planCount(planLimits.free.apps, "connected app")} and ${planCount(ROUTINE_LIMITS.free, "routine")}, with AI usage and ${planLimits.free.sandbox / 60} minutes of computer time that renew on the 1st of every month. You can find and connect apps from chat with findApps and an askUser connect card. Creating teammates from chat, consultation and group work need a paid plan; do not claim those capabilities.`,
           computerAvailable &&
             "Free computer time is metered while the computer runs, so work efficiently: prefer bash and reading text over screenshots, finish a step before opening another, and don't leave long commands running. You have at most a few dozen computer steps per reply.",
         ]

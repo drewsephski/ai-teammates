@@ -88,7 +88,7 @@ export const pulsePage: MarketingPage = {
     {
       id: "plans",
       title: "Start with one sheet for free",
-      body: `The free plan includes ${freeApps} and ${freeRoutines}, which is enough to connect Google Sheets and Gmail, add Google Calendar or Slack, and get a weekly report with follow-ups to approve. Pro removes the app limit and adds more Bots and hours of computer time, and it starts with a ${proTrial}.`,
+      body: `The free plan includes ${freeApps} and ${freeRoutines}, which is enough to connect Google Sheets and Gmail, add Google Calendar or Slack, and get a weekly report with follow-ups to approve. Pro adds more Bots and computer time, starting with a ${proTrial}.`,
       links: [{ label: "Plans and limits", href: "/#pricing" }],
     },
     {
@@ -112,7 +112,7 @@ export const pulsePage: MarketingPage = {
     ],
     [
       "Can I try it on the free plan?",
-      `Yes. The free plan includes ${freePlanIncludes}, so you can connect Google Sheets and Gmail, get the report in chat and send the follow-ups you approve. Pro adds more Bots, unlimited apps and hours of computer time, and it starts with a ${proTrial}.`,
+      `Yes. The free plan includes ${freePlanIncludes}, so you can connect Google Sheets and Gmail, get the report in chat and send the follow-ups you approve. Pro adds more Bots and hours of computer time, and it starts with a ${proTrial}.`,
     ],
     [
       "Can it check the tracker every week on its own?",

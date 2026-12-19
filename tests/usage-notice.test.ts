@@ -24,7 +24,7 @@ test("nothing is shown while every allowance has more than a fifth left", () => 
     usageNotice(paid({ ai: 2_500_000, sandbox: 20 * 3600 })),
     undefined
   )
-  assert.equal(usageNotice(free(300_000)), undefined)
+  assert.equal(usageNotice(free(1_000_001)), undefined)
 })
 
 test("a low allowance is mentioned at a fifth or less, and a spent one first", () => {
@@ -36,8 +36,7 @@ test("a low allowance is mentioned at a fifth or less, and a spent one first", (
     kind: "sandbox",
     level: "out",
   })
-  // Free plans have no computer hours, so zero of them is not a warning
-  assert.deepEqual(usageNotice(free(150_000)), { kind: "ai", level: "low" })
+  assert.deepEqual(usageNotice(free(750_000)), { kind: "ai", level: "low" })
   assert.deepEqual(usageNotice(free(0)), { kind: "ai", level: "out" })
 })
 
@@ -75,7 +74,7 @@ test("copy states what is left, never in dollars, and leads paid users to usage,
     "1 computer minute left this period."
   )
   assert.deepEqual(
-    usageNoticeCopy({ kind: "ai", level: "low" }, free(150_000)),
+    usageNoticeCopy({ kind: "ai", level: "low" }, free(750_000)),
     {
       message: "15% of this month's free AI usage left.",
       action: { label: "Try Pro free", href: "/pricing" },

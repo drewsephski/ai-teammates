@@ -105,6 +105,12 @@ export default async function RootLayout({
               formFieldInput:
                 "rounded-xl! min-h-10! bg-muted! placeholder:text-muted-foreground!",
               footer: "bg-card!",
+              // Clerk's account panel also lists plans. Keep checkout and
+              // management controls, but leave plan copy to Krafty's cards.
+              pricingTableCardDescription: "hidden!",
+              pricingTableCardFeatures: "hidden!",
+              planDetailDescription: "hidden!",
+              planDetailFeaturesList: "hidden!",
               pricingTable: "gap-5!",
               pricingTableCard:
                 "rounded-2xl! shadow-none! ring-1! ring-border!",

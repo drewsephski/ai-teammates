@@ -123,7 +123,7 @@ test("a failed fresh lookup throws instead of serving the stale cached plan", as
 test("a credit gives back the AI allowance a turn spent, once", async () => {
   await plan("credited", "free")
   await usage.holdUsage("credited", "ai:run_1:0", 40_000)
-  assert.equal((await usage.getUsage("credited")).remaining.ai, 960_000)
+  assert.equal((await usage.getUsage("credited")).remaining.ai, 4_960_000)
   await usage.recordUsage([
     {
       userId: "credited",
@@ -157,7 +157,7 @@ test("a credit gives back the AI allowance a turn spent, once", async () => {
   ])
   const after = await usage.getUsage("credited")
   assert.equal(after.used.ai, 0)
-  assert.equal(after.remaining.ai, 1_000_000)
+  assert.equal(after.remaining.ai, 5_000_000)
 })
 
 test("settling and retrying a batch counts each charge or live hold once", async () => {
@@ -205,7 +205,7 @@ test("a turn enforces the free bot limit on the plan used for its allowance", as
   )
   await usage.holdUsage(userId, "ai:turn", 500)
   const allowed = await getBotUsage(userId, "c")
-  assert.equal(allowed.remaining.ai, 999_500)
+  assert.equal(allowed.remaining.ai, 4_999_500)
   await assert.rejects(getBotUsage(userId, "d"), {
     message: FREE_BOT_LIMIT_ERROR,
   })

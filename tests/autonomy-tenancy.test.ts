@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { eq } from "drizzle-orm"
 
+import { planLimits } from "../lib/billing-policy"
 import { startTestDatabase } from "./helpers/test-db"
 
 // Contract: account B can never read, change, run or decide account A's
@@ -143,7 +144,7 @@ test("a due routine is claimed once and skipped, not run, when the allowance is 
   await db.insert(schema.usageEntries).values({
     userId: FREE,
     kind: "ai",
-    amount: 2_000_000,
+    amount: planLimits.free.ai,
     idempotencyKey: "spent:free",
   })
   const [routine] = await routines.listRoutines(FREE)

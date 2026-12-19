@@ -306,7 +306,8 @@ test("connect cards are offered in group chats and on the free plan", () => {
   assert.match(inGroup, /askUser connect card here/)
   const free = buildChatInstructions(configured, undefined, true, false, true)
   assert.match(free, /find and connect apps from chat with findApps/)
-  assert.match(free, /the card says so/)
+  assert.match(free, /unlimited connected apps/)
+  assert.doesNotMatch(free, /app slots|free plan's app limit/)
 })
 
 test("the computer is shared by the person's bots, who take turns", () => {
@@ -376,7 +377,7 @@ test("free accounts get the computer for their monthly allowance", () => {
     undefined,
     { paid: false, clock: "Owner's timezone: America/Chicago." }
   )
-  assert.match(free, /three bots, three connected apps and three routines/)
+  assert.match(free, /three bots, unlimited connected apps and three routines/)
   assert.match(free, /20 minutes of computer time that renew on the 1st/)
   assert.doesNotMatch(free, /\$1/)
   assert.match(free, /prefer bash and reading text over screenshots/)

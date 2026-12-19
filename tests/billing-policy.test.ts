@@ -19,7 +19,7 @@ const paidItem = {
   plan: { features: [{ slug: "bots" }, { slug: "sandboxes" }] },
 }
 
-test("a default free subscription renews $1 of AI and 20 computer minutes each calendar month", () => {
+test("a default free subscription renews $5 in credits and 20 computer minutes each calendar month", () => {
   for (const items of [
     [],
     [{ ...paidItem, periodEnd: null, plan: { features: [{ slug: "bots" }] } }],
@@ -30,7 +30,7 @@ test("a default free subscription renews $1 of AI and 20 computer minutes each c
       start: new Date(Date.UTC(2026, 9, 1)),
       end: new Date(Date.UTC(2026, 10, 1)),
     })
-    assert.equal(plan.limits.ai, 1_000_000)
+    assert.equal(plan.limits.ai, 5_000_000)
     assert.equal(plan.limits.sandbox, 20 * 60)
   }
 })
@@ -101,7 +101,7 @@ test("free bot creation stops at three while paid teams retain their existing ca
   )
 })
 
-test("three connected apps allow reconnecting one but refuse a fourth toolkit", () => {
+test("Free and Pro both allow unlimited connections and reconnections", () => {
   assert.doesNotThrow(() => assertAppCapacity("free", [], "gmail"))
   const accounts = [
     { toolkit: "gmail" },
@@ -113,14 +113,12 @@ test("three connected apps allow reconnecting one but refuse a fourth toolkit", 
   assert.doesNotThrow(() =>
     assertAppCapacity("free", accounts.slice(0, 3), "github")
   )
-  assert.throws(
-    () => assertAppCapacity("free", accounts, "github"),
-    /three connected apps/
-  )
+  assert.equal(planLimits.free.apps, Infinity)
+  assert.doesNotThrow(() => assertAppCapacity("free", accounts, "github"))
   assert.doesNotThrow(() => assertAppCapacity("paid", accounts, "github"))
 })
 
-test("after downgrade, only the first three apps remain available for discovery and execution", () => {
+test("after downgrade, all connected apps remain available for discovery and execution", () => {
   const accounts = [
     { id: "first", toolkit: "gmail" },
     { id: "second", toolkit: "github" },
@@ -128,7 +126,7 @@ test("after downgrade, only the first three apps remain available for discovery 
     { id: "fourth", toolkit: "slack" },
     { id: "fifth", toolkit: "notion" },
   ]
-  assert.deepEqual(allowedAppAccounts("free", accounts), accounts.slice(0, 4))
+  assert.deepEqual(allowedAppAccounts("free", accounts), accounts)
   assert.deepEqual(allowedAppAccounts("paid", accounts), accounts)
   assert.deepEqual(allowedAppAccounts("free", []), [])
 })
@@ -136,5 +134,6 @@ test("after downgrade, only the first three apps remain available for discovery 
 test("plan counts read as words in sentences", () => {
   assert.equal(planCount(1, "bot"), "one bot")
   assert.equal(planCount(3, "connected app"), "three connected apps")
+  assert.equal(planCount(Infinity, "connected app"), "unlimited connected apps")
   assert.equal(planCount(12, "routine"), "12 routines")
 })
