@@ -552,3 +552,40 @@ test("a transcript from a page left during loading cannot overwrite the current 
     transport.dispose()
   }
 })
+
+test("a saved setup card skips the empty stream until its connection wakes the chat", async () => {
+  const server = new ChatServer()
+  server.settled = false
+  const transport = transportFor(server)
+  const loadTranscript = async () => ({
+    messages: [question],
+    waitingForConnection: true,
+  })
+  const chatId = "chat_quick_test"
+  try {
+    const view = renderHook(() =>
+      useChatSession({ chatId, transport, loadTranscript, attempt: 0 })
+    )
+    await waitFor(() => assert.equal(view.result.current.isLoading, false))
+    assert.equal(transport.getSession(chatId)?.isStreaming, false)
+    const stream = await transport.reconnectToStream({ chatId })
+    assert.equal(stream, null)
+    assert.equal(server.connections.length, 0)
+    const { resumeAfterWake } = await import("../hooks/app-connection-channel")
+    let resumed = false
+    resumeAfterWake({
+      inputSeq: 0,
+      chatId,
+      transport,
+      resume: () => {
+        resumed = true
+      },
+      fallback: () => assert.fail(),
+    })
+    assert.equal(resumed, true)
+    assert.equal(transport.getSession(chatId)?.isStreaming, true)
+    assert.equal(transport.getSession(chatId)?.activeInputSeq, 0)
+  } finally {
+    transport.dispose()
+  }
+})

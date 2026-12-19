@@ -212,7 +212,11 @@ test("setup saves connection cards with the reviewed request and waits for a rep
   const chat = await findChat(owner.userId, chatId)
   assert.match(chat?.lastMessagePreview ?? "", /Connect Firecrawl/)
   await assert.rejects(loadTranscript(caller.userId, chatId), /Chat not found/)
-  const { messages } = await loadTranscript(owner.userId, chatId)
+  const { messages, waitingForConnection } = await loadTranscript(
+    owner.userId,
+    chatId
+  )
+  assert.equal(waitingForConnection, true)
   assert.equal(messages.length, 2)
   assert.match(messages[0].metadata?.displayPrompt ?? "", /first task as Milo/)
   assert.equal(messages[1].metadata?.botId, chat?.bots[0].id)

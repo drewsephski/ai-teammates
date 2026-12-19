@@ -405,8 +405,18 @@ export async function loadTranscript(userId: string, chatId: string) {
 
   const transcript = await loadStoredTranscript({ chatId })
 
-  // Stored untyped, but validated on load, including setup cards
-  return { ...transcript, messages: transcript.messages as ChatUIMessage[] }
+  // The setup cards are saved before any turn exists. An empty Trigger
+  // stream has no turn-complete event, so subscribing would block Connect.
+  const messages = transcript.messages as ChatUIMessage[]
+  const waitingForConnection =
+    messages.length === 2 &&
+    messages[1].id.startsWith("access_bot_quick_") &&
+    !transcript.cursors?.lastOutEventId
+  return {
+    ...transcript,
+    messages,
+    ...(waitingForConnection && { waitingForConnection }),
+  }
 }
 
 // Every plan can view its computer while it has seconds left: the free plan
