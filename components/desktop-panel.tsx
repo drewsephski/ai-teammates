@@ -5,7 +5,12 @@ import type RFB from "@novnc/novnc"
 import * as Sentry from "@sentry/nextjs"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { EllipsisIcon, MaximizeIcon, MonitorIcon } from "lucide-react"
+import {
+  EllipsisIcon,
+  MaximizeIcon,
+  MinimizeIcon,
+  MonitorIcon,
+} from "lucide-react"
 
 import {
   getComputerInUse,
@@ -18,9 +23,12 @@ import {
 } from "@/actions/chat"
 import {
   desktopCloseKind,
+  desktopCloseAction,
+  type DesktopStatus,
   formatClock,
   showComputerClock,
 } from "@/components/computer-status"
+import { pauseAfterDesktopUpgrade } from "@/components/desktop-pause"
 import { DesktopResetDialog } from "@/components/desktop-reset-dialog"
 import { useComputerResume } from "@/components/computer-resume-provider"
 import { AspectRatio } from "@/components/ui/aspect-ratio"
@@ -56,21 +64,6 @@ import {
   computerTimeUsedUpMessage,
 } from "@/lib/sandbox-policy"
 
-type DesktopStatus =
-  | "idle"
-  | "connecting"
-  | "connected"
-  | "disconnected"
-  | "paused"
-  | "pausing"
-  | "missing"
-  // The computer time is used up
-  | "exhausted"
-  // The session ended on the server (paused or replaced): reconnect by hand
-  | "ended"
-  // Computers are busy, or another operation holds this one
-  | "unavailable"
-
 // What the last attempt to open the computer said, when it said no
 type ResetResult = Awaited<ReturnType<typeof resetDesktop>>
 
@@ -100,6 +93,7 @@ type DesktopPanelContextValue = {
   availability: "none" | "paused" | "running"
   // Text the remote computer copied, when the browser blocked the write
   copyText: string | null
+  checkStatus: () => void
   connect: () => void
   takeControl: () => void
   handBack: () => void
@@ -181,11 +175,11 @@ function DesktopPanelProvider({
   const controlPending = React.useRef<ComputerControlAction | null>(null)
   // Only the latest connection attempt may report its status
   const attemptRef = React.useRef(0)
-  const toggleRequestRef = React.useRef(0)
+  const socketRef = React.useRef<WebSocket | null>(null)
   // One automatic reconnect per 4410, then the person uses Reconnect.
   // A manual pause has its own close code and does not reconnect.
   const endedRetryRef = React.useRef(false)
-  const pausedByPersonRef = React.useRef(false)
+  const pausePending = React.useRef(false)
   const connectRef = React.useRef<(() => Promise<void>) | null>(null)
 
   const getScreen = React.useCallback(() => {
@@ -268,6 +262,7 @@ function DesktopPanelProvider({
 
   const connect = React.useCallback(
     async (takeOnConnect = false) => {
+      if (pausePending.current) return
       const attempt = ++attemptRef.current
       controlRequest.current++
       controlPending.current = null
@@ -276,6 +271,8 @@ function DesktopPanelProvider({
       setInteractive(false)
       rfbRef.current?.disconnect()
       rfbRef.current = null
+      socketRef.current = null
+      setControl(null)
       setStatus("connecting")
       const startedAt = Date.now()
 
@@ -284,7 +281,7 @@ function DesktopPanelProvider({
           getDesktopUrl(chatId),
           import("@novnc/novnc"),
         ])
-        if (attempt !== attemptRef.current) return
+        if (attempt !== attemptRef.current || pausePending.current) return
         if (!connection.ok) {
           // Expected outcomes arrive as data: production hides error text
           setInUseBy(null)
@@ -305,6 +302,7 @@ function DesktopPanelProvider({
         address.protocol = address.protocol === "https:" ? "wss:" : "ws:"
         // Our own socket, so the close code tells a spent allowance from a drop
         const socket = new WebSocket(address.toString())
+        socketRef.current = socket
         let closeCode: number | undefined
         socket.addEventListener("close", (event) => {
           closeCode = event.code
@@ -340,6 +338,8 @@ function DesktopPanelProvider({
           if (attempt !== attemptRef.current || connectedRef.current) return
           connectedRef.current = true
           viewerId.current = connection.viewerId
+          if (pausePending.current) return
+          setAvailability("running")
           setInteractive(connection.control.owner === "you")
           setNotice(null)
           setStatus("connected")
@@ -363,6 +363,8 @@ function DesktopPanelProvider({
           controlPending.current = null
           setInteractive(false)
           setControl(null)
+          socketRef.current = null
+          if (pausePending.current) return
           const kind = desktopCloseKind(closeCode)
           if (kind === "exhausted") {
             setNotice(null)
@@ -373,11 +375,7 @@ function DesktopPanelProvider({
             setAvailability("paused")
             setStatus("paused")
           } else if (
-            sessionCloseRetry(
-              closeCode,
-              endedRetryRef.current,
-              pausedByPersonRef.current
-            ) === "reconnect"
+            sessionCloseRetry(closeCode, endedRetryRef.current) === "reconnect"
           ) {
             endedRetryRef.current = true
             setNotice("Reconnecting")
@@ -398,7 +396,7 @@ function DesktopPanelProvider({
         })
         rfbRef.current = rfb
       } catch (error) {
-        if (attempt !== attemptRef.current) return
+        if (attempt !== attemptRef.current || pausePending.current) return
         setStatus("disconnected")
         Sentry.logger.error("Desktop failed to open", {
           "chat.id": chatId,
@@ -414,7 +412,7 @@ function DesktopPanelProvider({
   }, [connect])
 
   const disconnect = React.useCallback(() => {
-    toggleRequestRef.current++
+    socketRef.current = null
     attemptRef.current++
     controlRequest.current++
     controlPending.current = null
@@ -425,9 +423,11 @@ function DesktopPanelProvider({
     rfbRef.current?.disconnect()
     rfbRef.current = null
   }, [setInteractive])
+  // Settings, visibility changes and login handback only detach this viewer.
   const close = React.useCallback(() => {
     disconnect()
     setStatus("idle")
+    setTime(null)
     setNotice(null)
     setInUseBy(null)
     setOpen(false)
@@ -443,28 +443,10 @@ function DesktopPanelProvider({
       document.removeEventListener("visibilitychange", checkVisibility)
   }, [close])
 
-  const toggle = React.useCallback(async () => {
-    if (open) {
-      close()
-      return false
-    }
-    // Opening the panel does not create or resume the computer.
-    setOpen(true)
-    const result = await getComputerStatus(chatId).catch(() => null)
-    if (!result?.ok) return true
-    setControl(result.control)
-    setInUseBy(result.inUseBy)
-    setAvailability(result.state)
-    if (result.missing) setStatus("missing")
-    else if (result.state === "paused") setStatus("paused")
-    else setStatus("idle")
-    return true
-  }, [open, chatId, close])
-
   const openForLogin = React.useCallback(
     async (questionId: string) => {
       // Signing in is an explicit start, and the person needs the keys.
-      pausedByPersonRef.current = false
+      if (pausePending.current) return
       endedRetryRef.current = false
       if (loginHandoff.current?.questionId !== questionId)
         loginHandoff.current = { questionId, leaseId: crypto.randomUUID() }
@@ -506,42 +488,98 @@ function DesktopPanelProvider({
     [chatId, close]
   )
 
-  const pause = React.useCallback(async () => {
-    pausedByPersonRef.current = true
-    setStatus("pausing")
-    try {
-      const result = await pauseDesktop(chatId)
-      if (!result.ok) {
-        pausedByPersonRef.current = false
-        setStatus(rfbRef.current ? "connected" : "disconnected")
+  const pause = React.useCallback(
+    async (closeAfterPause = false) => {
+      if (pausePending.current) return
+      pausePending.current = true
+      const attempt = attemptRef.current
+      setStatus("pausing")
+      setInteractive(false)
+      controlRequest.current++
+      controlPending.current = null
+      const result = await pauseAfterDesktopUpgrade(socketRef.current, () =>
+        pauseDesktop(chatId)
+      ).catch(() => null)
+      pausePending.current = false
+      if (attempt !== attemptRef.current) return
+      if (!result?.ok) {
+        // Only a live viewer can be restored after a failed pause.
+        if (connectedRef.current) {
+          setInteractive(control?.owner === "you")
+          setStatus("connected")
+        } else if (status === "connecting" || status === "connected") {
+          disconnect()
+          setStatus("disconnected")
+        } else if (status === "checking") {
+          setNotice("Couldn't check the computer.")
+          setStatus("check-failed")
+        } else {
+          setStatus(status)
+        }
         toast.add({
           type: "error",
           title: "Couldn't pause the computer",
-          description: result.message,
+          description: result?.message ?? "It may still be running. Try again.",
         })
         return
       }
-      disconnect()
-      setInUseBy(null)
-      setStatus("paused")
-    } catch {
-      pausedByPersonRef.current = false
-      setStatus(rfbRef.current ? "connected" : "disconnected")
-      toast.add({
-        type: "error",
-        title: "Couldn't pause the computer",
-        description: "Try again.",
-      })
+      setAvailability("paused")
+      if (closeAfterPause) {
+        close()
+      } else {
+        disconnect()
+        setInUseBy(null)
+        setNotice(null)
+        setStatus("paused")
+      }
+    },
+    [chatId, close, control, disconnect, setInteractive, status]
+  )
+
+  const checkStatus = React.useCallback(async () => {
+    // Opening the panel is free. Only Start, Resume or Watch opens a stream.
+    const attempt = ++attemptRef.current
+    setStatus("checking")
+    setNotice(null)
+    const result = await getComputerStatus(chatId).catch(() => null)
+    if (attempt !== attemptRef.current || pausePending.current) return
+    if (!result?.ok) {
+      setNotice(result?.message ?? "Couldn't check the computer.")
+      setStatus("check-failed")
+      return
     }
-  }, [chatId, disconnect])
+    setControl(result.control)
+    setInUseBy(result.inUseBy)
+    setAvailability(result.state)
+    if (result.missing) setStatus("missing")
+    else if (result.state === "paused") setStatus("paused")
+    else setStatus("idle")
+  }, [chatId])
+
+  const toggle = React.useCallback(() => {
+    if (pausePending.current) return
+    if (!open) {
+      setOpen(true)
+      void checkStatus()
+    } else if (desktopCloseAction(status, availability) === "pause") {
+      void pause(true)
+    } else {
+      close()
+    }
+  }, [open, status, availability, pause, close, checkStatus])
 
   const reset = React.useCallback(async () => {
     disconnect()
     const attempt = attemptRef.current
-    const result = await resetDesktop(chatId)
-    if (result.ok && attempt === attemptRef.current) await connect()
-    return result
-  }, [chatId, connect, disconnect])
+    try {
+      const result = await resetDesktop(chatId)
+      if (result.ok && attempt === attemptRef.current) await connect()
+      return result
+    } finally {
+      if (attempt === attemptRef.current && status === "connected")
+        setStatus("disconnected")
+    }
+  }, [chatId, connect, disconnect, status])
 
   const attachScreen = React.useCallback(
     (slot: HTMLElement) => {
@@ -593,6 +631,7 @@ function DesktopPanelProvider({
       fullscreen,
       setFullscreen,
       toggle,
+      checkStatus,
       close,
       status,
       notice,
@@ -603,7 +642,6 @@ function DesktopPanelProvider({
       copyText,
       connect: () => {
         endedRetryRef.current = false
-        pausedByPersonRef.current = false
         void connect()
       },
       takeControl: () => void changeControl("take"),
@@ -632,7 +670,7 @@ function DesktopPanelProvider({
           () => {}
         )
       },
-      pause,
+      pause: () => void pause(),
       reset,
       attachScreen,
       setInteractive,
@@ -643,6 +681,7 @@ function DesktopPanelProvider({
       finishLogin,
       fullscreen,
       toggle,
+      checkStatus,
       close,
       status,
       notice,
@@ -674,10 +713,9 @@ function DesktopClock() {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [running])
-  if (!time || !showComputerClock(time.tier, time.remainingSeconds)) return null
-  const left = running
-    ? time.remainingSeconds - Math.max(0, now - time.at) / 1000
-    : time.remainingSeconds
+  if (!running || !time || !showComputerClock(time.tier, time.remainingSeconds))
+    return null
+  const left = time.remainingSeconds - Math.max(0, now - time.at) / 1000
   return (
     <span className="mr-1 shrink-0 text-xs text-muted-foreground tabular-nums">
       {formatClock(left)} left
@@ -685,12 +723,12 @@ function DesktopClock() {
   )
 }
 
-function DesktopControls({ fullscreen }: { fullscreen?: boolean }) {
+function DesktopControls() {
   const { status, setFullscreen } = useDesktopPanel()
   return (
     <div className="flex shrink-0 items-center gap-1">
       <DesktopClock />
-      {status === "connected" && !fullscreen ? (
+      {status === "connected" ? (
         <Button
           variant="ghost"
           size="icon-sm"
@@ -706,24 +744,20 @@ function DesktopControls({ fullscreen }: { fullscreen?: boolean }) {
 
 function ComputerBar() {
   const panel = useDesktopPanel()
-  if (panel.status !== "connected" && panel.status !== "connecting") return null
+  const [resetOpen, setResetOpen] = React.useState(false)
   const label = computerBarLabel(
-    panel.notice === "Reconnecting"
-      ? { phase: "reconnecting" }
-      : panel.status === "connecting"
-        ? { phase: "starting" }
-        : panel.control?.owner === "you"
-          ? { phase: "control" }
-          : panel.control?.owner === "bot"
-            ? { phase: "bot", botName: panel.control.name }
-            : { phase: "watching" }
+    panel.control?.owner === "you"
+      ? { phase: "control" }
+      : panel.control?.owner === "bot"
+        ? { phase: "bot", botName: panel.control.name }
+        : { phase: "watching" }
   )
   const yours = panel.control?.owner === "you"
   return (
-    <div className="flex shrink-0 items-center gap-2 border-t border-border bg-background px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-background px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
       <p
         role="status"
-        className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+        className="min-w-0 flex-auto truncate text-xs text-muted-foreground"
       >
         {label}
       </p>
@@ -763,19 +797,24 @@ function ComputerBar() {
         >
           <EllipsisIcon />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            disabled={panel.status !== "connected"}
-            onClick={panel.pause}
-          >
+        <DropdownMenuContent align="end" className="w-max">
+          <DropdownMenuItem onClick={panel.pause}>
             Pause computer
           </DropdownMenuItem>
           <DropdownMenuItem onClick={panel.connect}>Reconnect</DropdownMenuItem>
-          <div className="p-1">
-            <DesktopResetDialog reset={panel.reset} />
-          </div>
+          <DropdownMenuItem
+            variant="destructive"
+            onClick={() => setResetOpen(true)}
+          >
+            Reset computer
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <DesktopResetDialog
+        reset={panel.reset}
+        open={resetOpen}
+        onOpenChange={setResetOpen}
+      />
     </div>
   )
 }
@@ -806,28 +845,36 @@ function DesktopExhausted() {
 }
 
 function DesktopPlaceholder() {
-  const { status, notice, connect, reset, availability } = useDesktopPanel()
+  const { status, notice, connect, checkStatus, reset, availability } =
+    useDesktopPanel()
   if (status === "connected") return null
   return (
-    <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
+    <div className="absolute inset-0 flex items-center justify-center bg-background/90 text-sm text-muted-foreground">
       {status === "exhausted" ? (
         <DesktopExhausted />
-      ) : status === "unavailable" ? (
+      ) : status === "unavailable" || status === "check-failed" ? (
         <div
           role="status"
           className="flex flex-col items-center gap-3 px-4 text-center"
         >
           <p>{notice}</p>
-          <Button variant="outline" onClick={connect}>
+          <Button
+            variant="outline"
+            onClick={status === "check-failed" ? checkStatus : connect}
+          >
             Try again
           </Button>
         </div>
-      ) : status === "ended" ? (
+      ) : status === "ended" || status === "disconnected" ? (
         <div
           role="status"
           className="flex flex-col items-center gap-3 px-4 text-center"
         >
-          <p>This computer session ended.</p>
+          <p>
+            {status === "ended"
+              ? "This computer session ended."
+              : "Connection lost."}
+          </p>
           <Button variant="outline" onClick={connect}>
             Reconnect
           </Button>
@@ -837,27 +884,27 @@ function DesktopPlaceholder() {
           <p>Your computer no longer exists.</p>
           <DesktopResetDialog reset={reset} />
         </div>
-      ) : status === "disconnected" || status === "paused" ? (
-        <Button variant="outline" onClick={connect}>
-          Resume computer
-        </Button>
-      ) : status === "idle" ? (
+      ) : status === "idle" || status === "paused" ? (
         <div className="flex flex-col items-center gap-3 px-4 text-center">
           <p>
-            {availability === "running"
-              ? "The computer is on. Open the view when you want it."
-              : "The computer stays off until you start it."}
+            {status === "paused"
+              ? "Your computer is paused."
+              : availability === "running"
+                ? "Your computer is running."
+                : "The computer stays off until you start it."}
           </p>
           <Button onClick={connect}>{computerStartLabel(availability)}</Button>
         </div>
       ) : (
         <div className="flex items-center gap-3" role="status">
           <Spinner />{" "}
-          {status === "pausing"
-            ? "Pausing computer…"
-            : notice === "Reconnecting"
-              ? "Reconnecting"
-              : "Connecting to computer…"}
+          {status === "checking"
+            ? "Checking computer…"
+            : status === "pausing"
+              ? "Pausing computer…"
+              : notice === "Reconnecting"
+                ? "Reconnecting"
+                : "Connecting to computer…"}
         </div>
       )}
     </div>
@@ -865,7 +912,7 @@ function DesktopPlaceholder() {
 }
 
 function DesktopPanel() {
-  const { open, toggle, attachScreen, fullscreen, setFullscreen } =
+  const { open, toggle, attachScreen, fullscreen, setFullscreen, status } =
     useDesktopPanel()
   const isMobile = useIsMobile()
   const [panelSlot, setPanelSlot] = React.useState<HTMLDivElement | null>(null)
@@ -884,37 +931,49 @@ function DesktopPanel() {
 
   const title = "Your computer"
 
+  // Escape belongs to the remote computer. Only the explicit controls
+  // below exit fullscreen or close and pause the computer.
+  const dialogContent = (
+    <DialogContent
+      scrollable={false}
+      showCloseButton={false}
+      initialFocus={false}
+      className="flex h-svh max-w-none flex-col gap-0 rounded-none p-0 ring-0 sm:max-w-none"
+    >
+      <DialogHeader className="h-16 shrink-0 flex-row items-center gap-3 border-b px-4">
+        <div className="min-w-0 flex-1">
+          <DialogTitle className="truncate p-0 text-sm">{title}</DialogTitle>
+          <DesktopClock />
+        </div>
+        {!isMobile && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Exit fullscreen"
+            onClick={() => setFullscreen(false)}
+          >
+            <MinimizeIcon />
+          </Button>
+        )}
+        <Button size="sm" disabled={status === "pausing"} onClick={toggle}>
+          Close computer
+        </Button>
+      </DialogHeader>
+      <DialogDescription className="sr-only">
+        Closing pauses the shared computer for all viewers.
+      </DialogDescription>
+      <div className="relative min-h-0 flex-1 bg-background">
+        <div ref={setDialogSlot} className="absolute inset-0" />
+        <DesktopPlaceholder />
+      </div>
+      {status === "connected" && <ComputerBar />}
+    </DialogContent>
+  )
+
   if (isMobile) {
     return (
-      <Dialog
-        open={open}
-        onOpenChange={(nextOpen, details) => {
-          // Escape belongs to the remote desktop; the explicit close control exits.
-          if (!nextOpen && details.reason === "close-press") toggle()
-        }}
-        disablePointerDismissal
-      >
-        <DialogContent
-          scrollable={false}
-          initialFocus={false}
-          className="flex h-svh max-w-none flex-col gap-0 rounded-none p-0 ring-0 sm:max-w-none"
-        >
-          <DialogHeader className="h-16 shrink-0 flex-row items-center gap-3 border-b px-4 pr-14">
-            <DialogTitle className="min-w-0 flex-1 truncate p-0 text-sm">
-              {title}
-            </DialogTitle>
-            <DesktopControls fullscreen />
-          </DialogHeader>
-          <DialogDescription className="sr-only">
-            Your computer, shared by all your bots. Close this view to return to
-            the conversation.
-          </DialogDescription>
-          <div className="relative min-h-0 flex-1 bg-background">
-            <div ref={setDialogSlot} className="absolute inset-0" />
-            <DesktopPlaceholder />
-          </div>
-          <ComputerBar />
-        </DialogContent>
+      <Dialog open={open} disablePointerDismissal>
+        {dialogContent}
       </Dialog>
     )
   }
@@ -923,15 +982,7 @@ function DesktopPanel() {
     <>
       <ResizableHandle withHandle />
       <ResizablePanel id="desktop" defaultSize="50%" minSize="20%">
-        <Dialog
-          open={fullscreen}
-          onOpenChange={(open, eventDetails) => {
-            // Escape belongs to the desktop; only the close button closes
-            if (!open && eventDetails.reason !== "close-press") return
-            setFullscreen(open)
-          }}
-          disablePointerDismissal
-        >
+        <Dialog open={fullscreen} disablePointerDismissal>
           <div className="flex h-full flex-col bg-sidebar/50">
             <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border/60 px-4">
               <MonitorIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -950,27 +1001,10 @@ function DesktopPanel() {
                   <DesktopPlaceholder />
                 </AspectRatio>
               </div>
-              {fullscreen ? null : <ComputerBar />}
+              {!fullscreen && status === "connected" && <ComputerBar />}
             </div>
           </div>
-          <DialogContent
-            scrollable={false}
-            initialFocus={false}
-            className="flex h-svh max-w-none flex-col gap-0 rounded-none p-0 ring-0 sm:max-w-none"
-          >
-            <DialogHeader className="h-16 shrink-0 justify-center border-b px-6">
-              <DialogTitle className="text-sm">{title}</DialogTitle>
-            </DialogHeader>
-            <DialogDescription className="sr-only">
-              Your computer, shared by all your bots. Close this view to return
-              to the conversation.
-            </DialogDescription>
-            <div className="relative min-h-0 flex-1 bg-background">
-              <div ref={setDialogSlot} className="absolute inset-0" />
-              <DesktopPlaceholder />
-            </div>
-            <ComputerBar />
-          </DialogContent>
+          {dialogContent}
         </Dialog>
       </ResizablePanel>
     </>

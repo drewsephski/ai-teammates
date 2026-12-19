@@ -1,5 +1,36 @@
 import { DESKTOP_CLOSE } from "@/lib/sandbox-policy"
 
+export type DesktopStatus =
+  | "idle"
+  | "checking"
+  | "check-failed"
+  | "connecting"
+  | "connected"
+  | "disconnected"
+  | "paused"
+  | "pausing"
+  | "missing"
+  // The computer time is used up
+  | "exhausted"
+  // The session ended on the server (paused or replaced): reconnect by hand
+  | "ended"
+  // Computers are busy, or another operation holds this one
+  | "unavailable"
+
+// A dropped viewer can leave a live, metered computer behind.
+export function desktopCloseAction(
+  status: DesktopStatus,
+  availability: "none" | "paused" | "running"
+) {
+  if (
+    status === "paused" ||
+    status === "missing" ||
+    (status === "idle" && availability !== "running")
+  )
+    return "close"
+  return "pause"
+}
+
 // At or below this many seconds left, even a paid account sees the clock
 export const LOW_TIME_SECONDS = 5 * 60
 

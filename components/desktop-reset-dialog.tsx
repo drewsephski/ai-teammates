@@ -19,11 +19,17 @@ import { toast } from "@/components/ui/toast"
 
 export function DesktopResetDialog({
   reset,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   // Expected refusals (time used up, computers busy) come back as data
   reset: () => Promise<{ ok: true } | { ok: false; message: string }>
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = onOpenChange ?? setUncontrolledOpen
   const [pending, setPending] = useState(false)
   async function confirm() {
     setPending(true)
@@ -51,9 +57,11 @@ export function DesktopResetDialog({
   }
   return (
     <AlertDialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
-      <AlertDialogTrigger render={<Button variant="outline" />}>
-        Reset computer
-      </AlertDialogTrigger>
+      {controlledOpen === undefined && (
+        <AlertDialogTrigger render={<Button variant="outline" />}>
+          Reset computer
+        </AlertDialogTrigger>
+      )}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Reset the computer?</AlertDialogTitle>

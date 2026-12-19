@@ -5,10 +5,10 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { DownloadIcon, MonitorIcon } from "lucide-react"
 
-import { getComputerStatus, loadTranscript } from "@/actions/chat"
+import { loadTranscript } from "@/actions/chat"
 import { useBotSettings } from "@/components/bot-settings-panel"
 import { ChatAvatar } from "@/components/chat-avatar"
 import { useChatActivity } from "@/components/chat-activity-provider"
@@ -22,7 +22,6 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { toolCallText } from "@/components/chat-tool-call"
 import { botSetupMessageId } from "@/lib/bot-setup-tools"
-import { computerStartLabel } from "@/lib/computer-control-policy"
 import { chatExportFileName, chatTranscriptMarkdown } from "@/lib/chat-export"
 import type { Bot } from "@/db/schema"
 import type { ChatWithBots } from "@/queries/bots"
@@ -36,19 +35,8 @@ function computerReady(chat: ChatWithBots) {
 function DesktopButton({ chat }: { chat: ChatWithBots }) {
   const desktopPanel = useDesktopPanel()
   const settings = useBotSettings()
-  const [label, setLabel] = useState("Start computer")
-
-  useEffect(() => {
-    if (!computerReady(chat)) return
-    let cancel = false
-    void getComputerStatus(chat.id).then((result) => {
-      if (cancel || !result.ok) return
-      setLabel(computerStartLabel(result.state))
-    })
-    return () => {
-      cancel = true
-    }
-  }, [chat, desktopPanel.open])
+  const pausing = desktopPanel.status === "pausing"
+  const label = desktopPanel.open ? "Close computer" : "Open computer"
 
   if (!computerReady(chat)) return null
 
@@ -56,16 +44,19 @@ function DesktopButton({ chat }: { chat: ChatWithBots }) {
     <Button
       variant="default"
       size="sm"
-      className="rounded-full"
+      className="rounded-full @max-sm:size-9 @max-sm:p-0"
       aria-label={label}
-      aria-pressed={desktopPanel.open}
+      aria-expanded={desktopPanel.open}
+      aria-busy={pausing}
+      disabled={pausing}
+      title={desktopPanel.open ? "Close and pause the shared computer" : label}
       onClick={() => {
         settings.close(false)
         desktopPanel.toggle()
       }}
     >
-      <MonitorIcon />
-      {label}
+      {pausing ? <Spinner /> : <MonitorIcon />}
+      <span className="@max-sm:sr-only">{label}</span>
     </Button>
   )
 }
@@ -180,11 +171,11 @@ function ChatHeader({
   return (
     <header
       data-slot="chat-header"
-      className="relative flex h-12 shrink-0 items-center gap-3 border-b border-border/60 px-4"
+      className="@container relative flex h-12 shrink-0 items-center gap-3 border-b border-border/60 px-4"
     >
       <SidebarTrigger className="text-muted-foreground" />
       {chat.kind === "group" ? (
-        <h1 className="absolute left-1/2 flex max-w-[calc(100%-8rem)] min-w-0 -translate-x-1/2">
+        <h1 className="flex min-w-0 @xl:absolute @xl:left-1/2 @xl:max-w-[calc(100%-27rem)] @xl:-translate-x-1/2">
           <GroupChatDialog
             chat={chat}
             bots={bots}
@@ -209,7 +200,7 @@ function ChatHeader({
           </GroupChatDialog>
         </h1>
       ) : (
-        <h1 className="absolute left-1/2 flex max-w-[calc(100%-12rem)] min-w-0 -translate-x-1/2">
+        <h1 className="flex min-w-0 @xl:absolute @xl:left-1/2 @xl:max-w-[calc(100%-27rem)] @xl:-translate-x-1/2">
           <BotSettingsButton bot={chat.bots[0]} />
         </h1>
       )}
