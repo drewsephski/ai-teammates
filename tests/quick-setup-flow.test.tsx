@@ -112,15 +112,48 @@ function choose(name: string) {
 }
 function toApps() {
   click("Continue")
-  choose("Developer")
-  click("Continue")
+  fireEvent.change(screen.getByLabelText("Your role (optional)"), {
+    target: { value: "developer" },
+  })
+  click("Choose apps and sites (optional)")
 }
 function review() {
-  click("Continue")
-  choose("Every Friday")
-  click("Continue")
+  fireEvent.change(screen.getByLabelText("Schedule"), {
+    target: { value: "friday" },
+  })
   click("Review bot")
 }
+test("three steps need no apps or schedule and only confirmation creates a bot", async () => {
+  const { calls, connected } = setup()
+  assert.ok(screen.getByText("Step 1 of 3"))
+  choose("Research")
+  click("Continue")
+  assert.ok(screen.getByText("Step 2 of 3"))
+  assert.equal(screen.queryByText("Browse all apps"), null)
+  choose("Detailed")
+  click("Review bot")
+  assert.ok(screen.getByText("Step 3 of 3"))
+  assert.equal(screen.queryByRole("switch"), null)
+  assert.equal(calls.length, 0)
+  click("Run it now")
+  await waitFor(() => assert.equal(calls.length, 1))
+  assert.equal(calls[0].answers.frequency, "ask")
+  assert.equal(calls[0].answers.style, "detailed")
+  assert.deepEqual(calls[0].answers.apps, [])
+  assert.deepEqual(connected, [])
+})
+test("no schedule is offered when the routine limit is reached", async () => {
+  const { calls } = setup({ routineAvailable: false })
+  click("Continue")
+  assert.equal(screen.queryByLabelText("Schedule"), null)
+  click("Review bot")
+  assert.ok(screen.getByText("Step 3 of 3"))
+  assert.ok(screen.getByText(/routine limit is reached/))
+  click("Run it now")
+  await waitFor(() => assert.equal(calls.length, 1))
+  assert.equal(calls[0].answers.frequency, "ask")
+})
+
 test("review, edit, and start one task in the new bot's chat", async () => {
   const { calls, pushes } = setup()
   toApps()
@@ -140,19 +173,12 @@ test("review, edit, and start one task in the new bot's chat", async () => {
   assert.equal(calls[0].answers.frequency, "friday")
   assert.deepEqual(pushes, ["/chats/new"])
 })
-for (const [i, step] of [
-  "job",
-  "role",
-  "apps",
-  "frequency",
-  "style",
-  "review",
-].entries()) {
-  test(`skipping ${step} makes no bot, routine or connection`, async () => {
+for (const [i, step] of ["job", "personalize", "review"].entries()) {
+  test(`cancelling ${step} makes no bot, routine or connection`, () => {
     const { calls, connected, skipped } = setup()
-    for (let n = 0; n < i; n++) click(n === 4 ? "Review bot" : "Continue")
-    if (step === "apps") await screen.findByText("Gmail")
-    click(/^Skip,/)
+    if (i >= 1) click("Continue")
+    if (i === 2) click("Review bot")
+    click("Cancel")
     assert.deepEqual(skipped, [step])
     assert.deepEqual(calls, [])
     assert.deepEqual(connected, [])
@@ -180,7 +206,7 @@ test("selected catalog apps and browser-only sites survive navigation and the ro
   )
   review()
   click("Edit apps")
-  click("Save apps")
+  click("Review bot")
   fireEvent.click(screen.getByRole("switch"))
   click("Run it now")
   await waitFor(() => assert.equal(calls.length, 1))
@@ -232,10 +258,10 @@ test("a one-off custom job skips scheduling and survives back navigation", async
   })
   toApps()
   await screen.findByText("Slack")
-  click("Continue")
+  assert.equal(screen.queryByLabelText("Schedule"), null)
   click("Back")
-  await screen.findByText("Slack")
   click("Continue")
+  await screen.findByText("Slack")
   choose("Detailed")
   click("Review bot")
   assert.equal(screen.queryByRole("switch"), null)
@@ -264,11 +290,12 @@ test("reopened answers prefill review and Start over clears the draft without cr
     true
   )
   click("Continue")
-  click("Continue")
-  await screen.findByText("Slack")
-  click("Continue")
-  click("Continue")
+  assert.equal(
+    (screen.getByLabelText("Schedule") as HTMLSelectElement).value,
+    "ask"
+  )
   click("Review bot")
+  assert.equal(screen.queryByRole("switch"), null)
   assert.match(
     (screen.getByLabelText("Instructions") as HTMLTextAreaElement).value,
     /Outlook.*Portal/

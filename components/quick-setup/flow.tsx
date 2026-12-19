@@ -9,7 +9,7 @@ import { ChatAvatar } from "@/components/chat-avatar"
 import { Button } from "@/components/ui/button"
 import { DialogTitle } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
-import { SetupQuestion, questions, type Step } from "./question"
+import { Preferences, SetupQuestion, questions, type Step } from "./question"
 import { Spinner } from "@/components/ui/spinner"
 import type { ConnectAppAction } from "@/hooks/use-connect-app"
 import {
@@ -57,10 +57,10 @@ export function SetupFlow({
     const apps: SetupAnswers["apps"] = []
     for (const app of context.answers.apps)
       if (canSelect(context, apps, app)) apps.push(app)
-    return { ...context.answers, apps }
+    return { ...context.answers, apps, frequency: "ask" as const }
   })
   const [step, setStep] = useState<Step>("job")
-  const [editing, setEditing] = useState(false)
+  const [showApps, setShowApps] = useState(false)
   const [enabled, setEnabled] = useState(true)
   const [queued, setQueued] = useState<string[]>([])
   const [requestId] = useState(() => nanoid())
@@ -80,9 +80,7 @@ export function SetupFlow({
     answers.job === "custom" &&
     /\b(once only|one[- ]off|just once|only once)\b/i.test(answers.custom)
   const schedule = context.routineAvailable && !once
-  const steps = (Object.keys(questions) as Step[]).filter(
-    (id) => id !== "frequency" || schedule
-  )
+  const steps = Object.keys(questions) as Step[]
   const index = steps.indexOf(step)
   const frequency = schedule ? answers.frequency : "ask"
   const customValid =
@@ -97,7 +95,8 @@ export function SetupFlow({
   }, [step, pending])
 
   function update(next: SetupAnswers) {
-    if (step === "frequency") setEnabled(true)
+    if (next.frequency !== answers.frequency) setEnabled(true)
+    if (next.job !== answers.job) setShowApps(false)
     if (next.apps !== answers.apps)
       setQueued((list) =>
         list.filter((slug) => next.apps.some((app) => app.slug === slug))
@@ -127,22 +126,17 @@ export function SetupFlow({
   }
   function next() {
     if (step === "review" || !customValid) return
-    const answer =
-      step === "apps"
-        ? [
-            ...answers.apps.map((a) => a.slug),
-            ...answers.sites.map(() => "custom site"),
-          ].join(",") || "none"
-        : answers[step]
-    trackSetup("question_answered", { id: step, answer })
-    go(editing ? "review" : steps[index + 1])
-    setEditing(false)
+    trackSetup("question_answered", {
+      id: step,
+      answer: step === "job" ? answers.job : answers.style,
+    })
+    go(steps[index + 1])
   }
   function back() {
-    go(editing ? "review" : steps[index - 1])
-    setEditing(false)
+    go(steps[index - 1])
   }
   function restart() {
+    setShowApps(false)
     setAnswers(blank)
     form.reset(setupBot(blank))
     setQueued([])
@@ -235,7 +229,7 @@ export function SetupFlow({
             className="h-11 px-2 text-muted-foreground"
             onClick={skip}
           >
-            Skip, I’ll set up my own.
+            Cancel
           </Button>
         </div>
         <Progress
@@ -263,14 +257,7 @@ export function SetupFlow({
             {questions[step]}
           </DialogTitle>
         </div>
-        {step === "apps" ? (
-          <SetupApps
-            context={context}
-            answers={answers}
-            load={load}
-            change={update}
-          />
-        ) : step === "review" ? (
+        {step === "review" ? (
           <form id="quick-review" onSubmit={submit}>
             <Review
               form={form}
@@ -288,8 +275,8 @@ export function SetupFlow({
                 )
               }
               editApps={() => {
-                setEditing(true)
-                go("apps")
+                setShowApps(true)
+                go("personalize")
               }}
             />
             {!context.routineAvailable && (
@@ -310,14 +297,44 @@ export function SetupFlow({
             )}
           </form>
         ) : (
-          <SetupQuestion
-            key={step}
-            step={step}
-            answers={answers}
-            next={next}
-            customValid={customValid}
-            update={update}
-          />
+          <>
+            <SetupQuestion
+              key={step}
+              step={step === "job" ? "job" : "style"}
+              answers={answers}
+              next={next}
+              customValid={customValid}
+              update={update}
+            />
+            {step === "personalize" && (
+              <>
+                <Preferences
+                  answers={answers}
+                  schedule={schedule}
+                  update={update}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 w-full"
+                  aria-expanded={showApps}
+                  onClick={() => setShowApps(!showApps)}
+                >
+                  {showApps
+                    ? "Hide apps and sites"
+                    : "Choose apps and sites (optional)"}
+                </Button>
+                {showApps && (
+                  <SetupApps
+                    context={context}
+                    answers={answers}
+                    load={load}
+                    change={update}
+                  />
+                )}
+              </>
+            )}
+          </>
         )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t px-3 py-3 sm:px-6">
@@ -358,11 +375,7 @@ export function SetupFlow({
             onClick={next}
             disabled={!customValid}
           >
-            {editing
-              ? "Save apps"
-              : steps[index + 1] === "review"
-                ? "Review bot"
-                : "Continue"}
+            {step === "personalize" ? "Review bot" : "Continue"}
             <ArrowRightIcon />
           </Button>
         )}

@@ -22,14 +22,29 @@ const SetupFlow = lazy(() =>
   import("./flow").then((module) => ({ default: module.SetupFlow }))
 )
 
-export function WorkspaceSetup({
-  auto,
-  cookie,
+export function WorkspaceSetup({ primary = false }: { primary?: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <SetupDialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        render={<Button size="lg" variant={primary ? "default" : "outline"} />}
+      >
+        <WandSparklesIcon />
+        Set up a bot for me
+      </DialogTrigger>
+    </SetupDialog>
+  )
+}
+
+export function SetupDialog({
+  open,
+  onOpenChange,
+  children,
 }: {
-  auto: boolean
-  cookie: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children?: React.ReactNode
 }) {
-  const [open, setOpen] = useState(auto)
   const [context, setContext] = useState<SetupContext>()
   const [failed, setFailed] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -55,8 +70,10 @@ export function WorkspaceSetup({
   function skip() {
     if (step.current === "confirmed") return
     trackSetup("setup_skipped", { step: step.current })
-    document.cookie = `${cookie}=1; Path=/; Max-Age=31536000; SameSite=Lax`
-    setOpen(false)
+    close()
+  }
+  function close() {
+    onOpenChange(false)
     setContext(undefined)
     setFailed(false)
     setRevision(0)
@@ -65,19 +82,16 @@ export function WorkspaceSetup({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (next ? setOpen(true) : skip())}
+      onOpenChange={(next) => (next ? onOpenChange(true) : skip())}
     >
-      <DialogTrigger render={<Button size="lg" variant="outline" />}>
-        <WandSparklesIcon />
-        Set up a Bot for me
-      </DialogTrigger>
+      {children}
       <DialogContent
         showCloseButton={false}
         scrollable={false}
         className="flex max-h-[95dvh] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 data-[nested-dialog-open]:opacity-0 sm:max-w-xl"
       >
         <DialogDescription className="sr-only">
-          Choose a job, apps and a schedule, then review your bot.
+          Choose a job, personalize your bot, then review it.
         </DialogDescription>
         {context ? (
           <Suspense
@@ -86,7 +100,12 @@ export function WorkspaceSetup({
             <SetupFlow
               context={context}
               load={loadSetupApps}
-              run={runQuickSetup}
+              run={async (input) => {
+                const result = await runQuickSetup(input)
+                // The sidebar stays mounted when the new chat opens.
+                if (result.ok) close()
+                return result
+              }}
               onStep={(value) => {
                 step.current = value
               }}
@@ -95,7 +114,7 @@ export function WorkspaceSetup({
           </Suspense>
         ) : (
           <div className="space-y-4 p-6">
-            <DialogTitle>Set up a Bot for me</DialogTitle>
+            <DialogTitle>Set up a bot for me</DialogTitle>
             {failed ? (
               <>
                 <p role="alert">Couldn’t load setup.</p>
@@ -113,7 +132,7 @@ export function WorkspaceSetup({
               <p role="status">Loading setup…</p>
             )}
             <Button size="lg" variant="ghost" onClick={skip}>
-              Skip, I’ll set up my own.
+              Cancel
             </Button>
           </div>
         )}

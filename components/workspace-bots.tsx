@@ -58,6 +58,19 @@ export function WorkspaceBots({
       ? active
       : [...active, ...bots.filter((bot) => !active.includes(bot))]
   const unavailable = bots.some((bot) => bot.activity === "unknown")
+  if (!bots.length)
+    return (
+      <section className="space-y-2 text-center">
+        {live && <WorkspaceRefresh refresh={refresh} />}
+        <h1 className="text-2xl font-medium tracking-tight">
+          What can Krafty help you with?
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Get help setting up a bot, pick a starting role, or start from
+          scratch.
+        </p>
+      </section>
+    )
   return (
     <section aria-labelledby="workspace-bots-title" className="space-y-4">
       {live && <WorkspaceRefresh refresh={refresh} />}
@@ -155,11 +168,9 @@ export function WorkspaceBots({
         </ul>
       ) : (
         <p className="py-5 text-sm text-muted-foreground">
-          {view === "running"
-            ? unavailable
-              ? "Bot activity is temporarily unavailable. It will refresh automatically."
-              : "No bots are running right now."
-            : "Choose a preset below or create a custom bot to get started."}
+          {unavailable
+            ? "Bot activity is temporarily unavailable. It will refresh automatically."
+            : "No bots are running right now."}
         </p>
       )}
     </section>

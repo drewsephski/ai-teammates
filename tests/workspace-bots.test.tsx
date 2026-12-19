@@ -66,3 +66,17 @@ test("activity failure is not presented as an idle workspace", () => {
   assert.ok(view.getByText(/Bot activity is temporarily unavailable/))
   assert.equal(view.queryByText(/No bots are running/), null)
 })
+
+test("empty workspaces show a choice and returning owners see their chats immediately", () => {
+  const view = render(<WorkspaceBots bots={[]} />)
+  assert.ok(
+    view.getByRole("heading", { name: "What can Krafty help you with?" })
+  )
+  assert.equal(view.queryByRole("dialog"), null)
+  view.rerender(<WorkspaceBots bots={bots} />)
+  assert.equal(view.queryByText("What can Krafty help you with?"), null)
+  assert.equal(
+    view.getByRole("link", { name: "Open Quill" }).getAttribute("href"),
+    "/chats/writing"
+  )
+})

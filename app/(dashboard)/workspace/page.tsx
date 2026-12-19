@@ -1,7 +1,5 @@
 import { Suspense } from "react"
-import { cookies } from "next/headers"
 import { WorkspaceSetup } from "@/components/quick-setup/workspace"
-import { teamOperationId } from "@/lib/team-policy"
 import { auth } from "@clerk/nextjs/server"
 
 import { AppPageHeader } from "@/components/app-page-header"
@@ -27,8 +25,7 @@ export default async function WorkspacePage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
-  const { userId } = await auth.protect()
-  const cookie = `setup_${teamOperationId(userId, "workspace", "skip")}`
+  await auth.protect()
 
   const params = await searchParams
   const { role, create } = params
@@ -74,11 +71,7 @@ export default async function WorkspacePage({
           <NoticesSection notices={notices} />
         </Suspense>
         <Suspense fallback={<SectionLoading label="Loading teammates" />}>
-          <BotsSection
-            bots={bots}
-            cookie={cookie}
-            offerSetup={!template && !preset && !connectionCallback}
-          />
+          <BotsSection bots={bots} presetId={preset?.id} />
         </Suspense>
         <Suspense
           fallback={<SectionLoading label="Loading suggestions and apps" />}
@@ -93,7 +86,9 @@ export default async function WorkspacePage({
         <Suspense fallback={null}>
           <SecretsSection secrets={secrets} />
         </Suspense>
-        <WorkspacePresets presetId={preset?.id} />
+        <Suspense fallback={null}>
+          <MorePresets bots={bots} presetId={preset?.id} />
+        </Suspense>
       </div>
     </section>
   )
@@ -108,28 +103,33 @@ function SectionLoading({ label }: { label: string }) {
   )
 }
 
-async function BotsSection({
-  bots,
-  cookie,
-  offerSetup,
-}: {
+type BotSectionProps = {
   bots: ReturnType<typeof getWorkspaceBots>
-  cookie: string
-  offerSetup: boolean
-}) {
-  const [list, store] = await Promise.all([bots, cookies()])
+  presetId?: React.ComponentProps<typeof WorkspacePresets>["presetId"]
+}
+
+async function BotsSection({ bots, presetId }: BotSectionProps) {
+  const list = await bots
   return (
     <>
       <WorkspaceBots bots={list} live />
       <div className="flex flex-wrap justify-center gap-3">
-        <CreateBotButton size="lg">Create bot</CreateBotButton>
-        <WorkspaceSetup
-          cookie={cookie}
-          auto={offerSetup && !list.length && !store.has(cookie)}
-        />
+        <WorkspaceSetup primary={!list.length} />
+        <CreateBotButton
+          size="lg"
+          variant={list.length ? "default" : "outline"}
+        >
+          Start from scratch
+        </CreateBotButton>
       </div>
+      {!list.length && <WorkspacePresets presetId={presetId} />}
     </>
   )
+}
+
+// Keep starting roles near the top only when there are no chats to open.
+async function MorePresets({ bots, presetId }: BotSectionProps) {
+  return (await bots).length ? <WorkspacePresets presetId={presetId} /> : null
 }
 
 async function NoticesSection({
