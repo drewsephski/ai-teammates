@@ -52,3 +52,73 @@ test("specific tasks win over broad descriptions, with a personalized fallback",
   assert.match(samples[2].prompt, /Stained glass workshop/)
   assert.match(samples[2].revised, /Stained glass workshop/)
 })
+
+test("all 15 personal jobs have distinct, relevant samples even with shared routines", () => {
+  const cases = [
+    ["news over coffee", "Morning paper", /rail line/, /quieter trains/],
+    ["shopping and lunch with friends", "Plan lunch", /two shops/, /Who’s in/],
+    ["a second opinion on a sale", "Check a sale", /\$4/, /returns/],
+    [
+      "Lake Michigan salmon and Bears football",
+      "Fish & kickoff",
+      /salmon report/,
+      /10 a.m./,
+    ],
+    [
+      "markets and the future of technology",
+      "Market week",
+      /Nasdaq/,
+      /check-in/,
+    ],
+    ["a personal reading list", "Pick a read", /Great Lakes/, /Hemingway/],
+    ["a new kitchen experiment", "Try a dish", /kimchi/, /crust/],
+    ["Houston weekend adventures", "Houston quest", /Houston/, /AI/],
+    ["chess, stocks and new tech", "Spot a fork", /knight check/, /c7/],
+    ["thrift finds and sale days", "Thrift hunt", /crewneck/, /\$12/],
+    ["cats and comedy", "Cat headlines", /Satire/, /sleep on it/],
+    ["first nursing job prep", "Interview prep", /feedback/, /instructor/],
+    ["college cheer scouting", "Compare cheer", /tryouts/, /squad/],
+    ["cheer video ideas", "Film a reel", /bow/, /navy and orange/],
+    [
+      "getting school stuff over with",
+      "Start homework",
+      /five-minute timer/,
+      /paragraph/,
+    ],
+  ] as const
+  const bots = cases.map(([job], index) => ({
+    name: "Same name",
+    avatar: `blob:cloud:${index % 10}`,
+    job,
+    routine:
+      index % 3 === 2
+        ? { title: "Sunday debate", weeks: 26 }
+        : { title: "Weekly update" },
+  }))
+  const samples = giftExamples(bots)
+  assert.equal(samples.length, cases.length)
+  for (const field of [
+    "label",
+    "prompt",
+    "reply",
+    "followUp",
+    "revised",
+  ] as const)
+    assert.equal(
+      new Set(samples.map((task) => task[field])).size,
+      cases.length,
+      field
+    )
+  for (const [i, [job, label, reply, revised]] of cases.entries()) {
+    const task = samples[i]
+    assert.equal(task.label, label, job)
+    assert.match(task.reply, reply)
+    assert.match(task.revised, revised)
+    assert.equal(task.avatar, bots[i].avatar)
+    assert.equal(task.name, bots[i].name)
+    assert.deepEqual(
+      giftExamples([{ ...bots[i], job: ` ${job.toUpperCase()}. ` }]),
+      [task]
+    )
+  }
+})

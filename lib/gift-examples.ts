@@ -1,3 +1,4 @@
+import { personalGiftTask } from "./gift-personal-examples"
 import { roleExamples, type GiftTask } from "./gift-role-examples"
 
 // Use only fields already visible on the card. Samples never run a bot.
@@ -114,20 +115,23 @@ function introduction({ name, job, routine }: SampleBot): GiftTask {
   }
 }
 
+function tasksFor(bot: SampleBot, solo: boolean) {
+  // Specific jobs take priority over shared routines and broad keywords.
+  const personal = personalGiftTask(bot.job)
+  if (personal) return [personal]
+
+  const matches = roleTasks(bot)
+  if (!solo) return [matches[0] ?? introduction(bot)]
+  return matches.length > 1 ? matches : [...matches, introduction(bot)]
+}
+
 // Offer extra choices for a solo bot. On teams keep every bot within reach.
 export function giftExamples(bots: SampleBot[]) {
-  return bots.flatMap((bot) => {
-    const matches = roleTasks(bot)
-    const tasks =
-      bots.length > 1
-        ? [matches[0] ?? introduction(bot)]
-        : matches.length > 1
-          ? matches
-          : [...matches, introduction(bot)]
-    return tasks.map((task) => ({
+  return bots.flatMap((bot) =>
+    tasksFor(bot, bots.length === 1).map((task) => ({
       ...task,
       name: bot.name,
       avatar: bot.avatar,
     }))
-  })
+  )
 }
