@@ -159,7 +159,7 @@ import {
   renewComputerLease,
 } from "@/lib/account-computer"
 import { busyResult } from "@/lib/computer-lease-policy"
-import { assertBotAccess } from "@/lib/teammates"
+import { getBotUsage } from "@/lib/teammates"
 import { createFirecrawlClient } from "@/lib/firecrawl"
 import { createTavilyClient, tavilyCost } from "@/lib/tavily"
 import { createWebTools } from "@/lib/web-tools"
@@ -968,9 +968,14 @@ export const chatAgent = chat
             handoff.state === "output-available"
               ? handoff.output.botId
               : responseMessage?.metadata?.botId
-          const { chat: row, bot } = await getChatBots(chatId, authorId)
+          const userId = turnModelUsage.userId
+          if (!userId) return
+          const [{ chat: row, bot }, currentUsage] = await Promise.all([
+            getChatBots(chatId, authorId),
+            getUsage(userId),
+          ])
+          if (row.userId !== userId) return
           const suggest = async () => {
-            const currentUsage = await getUsage(row.userId)
             // Leave room for this bounded auxiliary call; never spend a depleted
             // Krafty allowance. Recommendations always use the app's GLM model.
             // getUsage already counts the turn's held cost.
@@ -1064,10 +1069,6 @@ export const chatAgent = chat
           Sentry.captureException(pauseError, { extra: { chatId, turn } })
         )
 
-      const [row] = await db
-        .select({ userId: chats.userId })
-        .from(chats)
-        .where(eq(chats.id, chatId))
       const preview = chatPreview(
         responseMessage?.parts
           .flatMap((part) =>
@@ -1084,11 +1085,17 @@ export const chatAgent = chat
           )
           .join(" ") ?? ""
       ).slice(0, 160)
-      if (row && preview)
-        await db
-          .update(chats)
-          .set({ lastMessageAt: new Date(), lastMessagePreview: preview })
-          .where(eq(chats.id, chatId))
+      // Return the live owner from the preview write itself.
+      const [row] = preview
+        ? await db
+            .update(chats)
+            .set({ lastMessageAt: new Date(), lastMessagePreview: preview })
+            .where(eq(chats.id, chatId))
+            .returning({ userId: chats.userId })
+        : await db
+            .select({ userId: chats.userId })
+            .from(chats)
+            .where(eq(chats.id, chatId))
 
       // A failed turn arrives without `usage`, but its steps spent all the same
       if (row && turnModelUsage.cost > 0) {
@@ -1268,17 +1275,61 @@ export const chatAgent = chat
       } = await getChatBots(chatId, clientData?.botId)
       const group = row.kind === "group" ? { chat: row, bots } : undefined
       metadata.set("botId", bot.id)
-      const mentioned = await resolveMentionedBots(
-        turnModelUsage.composerText,
-        turnModelUsage.mentions,
-        (ids) =>
-          db
-            .select({ id: botTable.id, name: botTable.name, job: botTable.job })
-            .from(botTable)
-            .where(
-              and(eq(botTable.userId, row.userId), inArray(botTable.id, ids))
+      // A request that needs an app nobody connected shows its connect cards
+      // straight away. Best effort: without it the bot finds them itself.
+      const intent =
+        "askUser" in tools && "findApps" in tools
+          ? appIntent(turnModelUsage.composerText)
+          : undefined
+
+      // Tool setup can run at preload. Re-check the current member, funding
+      // and preferences on every turn, in parallel with independent reads.
+      // No credential refresh, memory search or model work until the gates pass.
+      const [
+        usage,
+        chatgptSelected,
+        { memoryOn, timezone: zone },
+        anthropic,
+        ownerEmails,
+        mentioned,
+        connectionContext,
+      ] = await Promise.all([
+        getBotUsage(row.userId, bot.id),
+        isChatGPTSelected(row.userId),
+        chatPreferences(row.userId, chatId),
+        anthropicAllowed(row.userId),
+        "executeAppTool" in tools ? ownerEmailAddresses(row.userId) : [],
+        resolveMentionedBots(
+          turnModelUsage.composerText,
+          turnModelUsage.mentions,
+          (ids) =>
+            db
+              .select({
+                id: botTable.id,
+                name: botTable.name,
+                job: botTable.job,
+              })
+              .from(botTable)
+              .where(
+                and(eq(botTable.userId, row.userId), inArray(botTable.id, ids))
+              )
+        ),
+        intent
+          ? activeAccounts(row.userId).then(
+              (accounts) =>
+                appIntentInstructions(
+                  intent,
+                  new Set(accounts.map((account) => account.toolkit))
+                ),
+              () => undefined
             )
-      )
+          : undefined,
+      ])
+      if (usage.tier === "free" && group)
+        throw new Error("Group chats require a paid plan.")
+      if (!canUseAI(usage.remaining.ai, chatgptSelected))
+        throw new Error(USAGE_LIMIT_ERROR)
+      turnModelUsage.chatgpt = chatgptSelected
       const composerContext = composerInstructions(
         turnModelUsage.composerText,
         mentioned,
@@ -1286,25 +1337,6 @@ export const chatAgent = chat
         turnModelUsage.mentions
       )
 
-      // A request that needs an app nobody connected shows its connect cards
-      // straight away. Best effort: without it the bot finds them itself.
-      const intent =
-        "askUser" in tools && "findApps" in tools
-          ? appIntent(turnModelUsage.composerText)
-          : undefined
-      const connectionContext = intent
-        ? await activeAccounts(row.userId).then(
-            (accounts) =>
-              appIntentInstructions(
-                intent,
-                new Set(accounts.map((account) => account.toolkit))
-              ),
-            () => undefined
-          )
-        : undefined
-
-      // Every turn, as a session outlives the plan it was started on
-      const usage = await getUsage(row.userId)
       // Set here, not in tools(), which the SDK resolves before onTurnStart
       // has this turn's message
       turnModelUsage.tier = usage.tier
@@ -1332,41 +1364,9 @@ export const chatAgent = chat
       const routineRun = parseRoutineRunIdentity(turnModelUsage.originMessageId)
         ? routineRunHistory(messages)
         : undefined
-      const hydrated = await hydrateChatAttachments(
-        row.userId,
-        chatId,
-        routineRun?.messages ?? messages,
-        { requiredIds: currentChatAttachmentIds() }
-      )
-      const history = routineRun ? hydrated : compactChatHistory(hydrated)
       const routineContext = previousReportInstructions(
         routineRun?.previousReport
       )
-      const [, chatgptSelected] = await Promise.all([
-        assertBotAccess(row.userId, bot.id),
-        isChatGPTSelected(row.userId),
-      ])
-      if (usage.tier === "free" && group)
-        throw new Error("Group chats require a paid plan.")
-      if (!canUseAI(usage.remaining.ai, chatgptSelected))
-        throw new Error(USAGE_LIMIT_ERROR)
-      turnModelUsage.chatgpt = chatgptSelected
-      // Re-read preferences for this turn, even if tools were built at preload.
-      // No model or memory work starts before the access and allowance checks.
-      const [
-        anthropic,
-        subscriptionModel,
-        { memoryOn, timezone: zone },
-        ownerEmails,
-        fantasy,
-      ] = await Promise.all([
-        anthropicAllowed(row.userId),
-        // Every tool step revalidates this user's credential.
-        chatgptSelected ? chatGPTModelForUser(row.userId) : null,
-        chatPreferences(row.userId, chatId),
-        "executeAppTool" in tools ? ownerEmailAddresses(row.userId) : [],
-        readFantasySettings(row.userId, bot.id),
-      ])
       turnModelUsage.anthropic = anthropic
       turnModelUsage.followUps = {
         signal,
@@ -1403,7 +1403,19 @@ export const chatAgent = chat
         }
         return block
       }
-      const memory = await memoryFor(bot.id)
+      const [hydrated, subscriptionModel, memory, fantasy] = await Promise.all([
+        hydrateChatAttachments(
+          row.userId,
+          chatId,
+          routineRun?.messages ?? messages,
+          { requiredIds: currentChatAttachmentIds() }
+        ),
+        // Every tool step revalidates this user's credential.
+        chatgptSelected ? chatGPTModelForUser(row.userId) : null,
+        memoryFor(bot.id),
+        readFantasySettings(row.userId, bot.id),
+      ])
+      const history = routineRun ? hydrated : compactChatHistory(hydrated)
       // Schedules are worked out in the owner's clock, never the UTC date
       const clock = routineClock(zone ?? "UTC", new Date(), {
         assumed: !zone,
@@ -1511,6 +1523,13 @@ export const chatAgent = chat
                   .bot
               : current
 
+            const [updatedMemory, updatedFantasy] = updated
+              ? await Promise.all([
+                  memoryFor(updated.id),
+                  readFantasySettings(row.userId, updated.id),
+                ])
+              : []
+
             return {
               model:
                 subscriptionModel ??
@@ -1523,7 +1542,7 @@ export const chatAgent = chat
                     appToolsAvailable,
                     computerAvailable,
                     webToolsAvailable,
-                    await memoryFor(updated.id),
+                    updatedMemory,
                     {
                       paid: usage.tier === "paid",
                       clock,
@@ -1532,9 +1551,7 @@ export const chatAgent = chat
                       researchSearch,
                     }
                   ),
-                  fantasySettingsInstructions(
-                    await readFantasySettings(row.userId, updated.id)
-                  ),
+                  fantasySettingsInstructions(updatedFantasy ?? null),
                   composerContext,
                   connectionContext,
                   routineContext,

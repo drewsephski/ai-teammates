@@ -1,8 +1,4 @@
-import {
-  SandboxNotFoundError,
-  type Sandbox,
-  type SandboxInfo,
-} from "@e2b/desktop"
+import type { Sandbox, SandboxInfo } from "@e2b/desktop"
 
 import {
   IDLE_TIMEOUT_MS,
@@ -63,6 +59,7 @@ export function createSandboxLifecycle(deps: Dependencies) {
     try {
       return await deps.getInfo(id)
     } catch (error) {
+      const { SandboxNotFoundError } = await import("./e2b-desktop")
       if (error instanceof SandboxNotFoundError) throw new SandboxMissingError()
       throw error
     }

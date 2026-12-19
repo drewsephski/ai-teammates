@@ -177,36 +177,38 @@ export async function getUsage(
   const plan = await getAccountPlan(userId, options)
   const { period, limits } = plan
 
-  const [rows, [held]] = await Promise.all([
-    db
-      .select({
-        kind: usageEntries.kind,
-        amount: sql`sum(${usageEntries.amount})`.mapWith(Number),
-      })
-      .from(usageEntries)
-      .where(
-        and(
-          eq(usageEntries.userId, userId),
-          period.start ? gte(usageEntries.createdAt, period.start) : undefined
-        )
+  // Read both sides of a settlement in one Postgres snapshot. With two
+  // independent reads a hold could disappear before we saw its ledger entry.
+  const rows = await db
+    .select({
+      kind: usageEntries.kind,
+      amount: sql`sum(${usageEntries.amount})`.mapWith(Number),
+    })
+    .from(usageEntries)
+    .where(
+      and(
+        eq(usageEntries.userId, userId),
+        period.start ? gte(usageEntries.createdAt, period.start) : undefined
       )
-      .groupBy(usageEntries.kind),
-    db
-      .select({
-        amount: sql`coalesce(sum(${usageHolds.amount}), 0)`.mapWith(Number),
-      })
-      .from(usageHolds)
-      .where(
-        and(
-          eq(usageHolds.userId, userId),
-          sql`not exists (select 1 from ${usageEntries} where ${usageEntries.idempotencyKey} = ${usageHolds.idempotencyKey})`
+    )
+    .groupBy(usageEntries.kind)
+    .unionAll(
+      db
+        .select({
+          kind: sql<UsageKind>`'ai'`,
+          amount: sql`coalesce(sum(${usageHolds.amount}), 0)`.mapWith(Number),
+        })
+        .from(usageHolds)
+        .where(
+          and(
+            eq(usageHolds.userId, userId),
+            sql`not exists (select 1 from ${usageEntries} where ${usageEntries.idempotencyKey} = ${usageHolds.idempotencyKey})`
+          )
         )
-      ),
-  ])
+    )
 
   const used: Record<UsageKind, number> = { ai: 0, sandbox: 0 }
-  for (const row of rows) used[row.kind] = row.amount
-  used.ai += held?.amount ?? 0
+  for (const row of rows) used[row.kind] += row.amount
 
   return {
     ...plan,
@@ -225,18 +227,26 @@ export type Usage = NonNullable<Awaited<ReturnType<typeof getUsage>>>
 export async function recordUsage(entries: NewUsageEntry[]) {
   if (entries.length === 0) return
 
-  await db.transaction(async (tx) => {
-    await tx
-      .insert(usageEntries)
-      .values(entries)
-      .onConflictDoNothing({ target: usageEntries.idempotencyKey })
-    await tx.delete(usageHolds).where(
+  // A modifying CTE executes exactly once in the same atomic statement.
+  // Release by requested key even on a retry that inserted no new rows.
+  const booked = db
+    .$with("booked")
+    .as(
+      db
+        .insert(usageEntries)
+        .values(entries)
+        .onConflictDoNothing({ target: usageEntries.idempotencyKey })
+        .returning({ key: usageEntries.idempotencyKey })
+    )
+  await db
+    .with(booked)
+    .delete(usageHolds)
+    .where(
       inArray(
         usageHolds.idempotencyKey,
         entries.map((entry) => entry.idempotencyKey)
       )
     )
-  })
 }
 
 // What a running turn has spent so far, under the key its ledger entry will

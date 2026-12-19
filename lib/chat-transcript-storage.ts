@@ -69,19 +69,17 @@ export function createChatTranscriptStorage(
       opts?: TranscriptLoadOptions
     ) {
       try {
-        const [row] = await db
-          .select()
-          .from(chatTranscripts)
-          .where(eq(chatTranscripts.chatId, scope.chatId))
+        const [liveChat] = await db
+          .select({ id: chats.id, transcript: chatTranscripts })
+          .from(chats)
+          .leftJoin(chatTranscripts, eq(chatTranscripts.chatId, chats.id))
+          .where(eq(chats.id, scope.chatId))
+        // Never resurrect a deleted chat from a legacy snapshot.
+        if (!liveChat) return { messages: [], state: null }
+        const row = liveChat.transcript
         if (!row) {
           // Existing conversations have only a Trigger snapshot until their first
-          // save on this deployment. Read it, but never write new snapshots. Check
-          // the chat still exists so a deleted chat cannot resurrect old content.
-          const [liveChat] = await db
-            .select({ id: chats.id })
-            .from(chats)
-            .where(eq(chats.id, scope.chatId))
-          if (!liveChat) return { messages: [], state: null }
+          // save on this deployment. Read it, but never write new snapshots.
           const legacy = await legacyStorage.load<TUIMessage>(scope, opts)
           await assertChatMessages(legacy.messages)
           return legacy

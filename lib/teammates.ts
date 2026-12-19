@@ -41,7 +41,18 @@ export async function assertTeamAccess(userId: string, computer = false) {
 // count, so bots kept from a lapsed Pro plan wait until it's renewed.
 export async function assertBotAccess(userId: string, botId: string) {
   const plan = await getAccountPlan(userId)
-  if (plan.tier === "paid") return
+  if (plan.tier === "free") await assertFreeBotAccess(userId, botId)
+}
+
+// The worker needs both checks. Use the same fresh gift and billing decision
+// for the member limit and the allowance, even if a gift changes mid-read.
+export async function getBotUsage(userId: string, botId: string) {
+  const usage = await getUsage(userId)
+  if (usage.tier === "free") await assertFreeBotAccess(userId, botId)
+  return usage
+}
+
+async function assertFreeBotAccess(userId: string, botId: string) {
   const usable = await db
     .select({ id: bots.id })
     .from(bots)

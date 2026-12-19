@@ -159,3 +159,57 @@ test("a credit gives back the AI allowance a turn spent, once", async () => {
   assert.equal(after.used.ai, 0)
   assert.equal(after.remaining.ai, 1_000_000)
 })
+
+test("settling and retrying a batch counts each charge or live hold once", async () => {
+  const userId = "settlement"
+  await plan(userId, "free")
+  const entry = {
+    userId,
+    kind: "ai" as const,
+    idempotencyKey: "ai:settle",
+    amount: 400,
+  }
+  await usage.holdUsage(userId, entry.idempotencyKey, 400)
+  await usage.holdUsage(userId, "ai:pending", 100)
+  await usage.holdUsage("other", "ai:other", 900)
+  await usage.recordUsage([entry])
+  // A late step reports a hold for an already settled turn.
+  await usage.holdUsage(userId, entry.idempotencyKey, 500)
+  assert.equal((await usage.getUsage(userId)).used.ai, 500)
+  await usage.recordUsage([
+    entry,
+    { ...entry, idempotencyKey: "ai:extra", amount: 60 },
+  ])
+  assert.deepEqual((await usage.getUsage(userId)).used, { ai: 560, sandbox: 0 })
+  const holds = await db.select().from(schema.usageHolds)
+  assert.deepEqual(
+    holds.filter((h) => h.userId === userId).map((h) => h.idempotencyKey),
+    ["ai:pending"]
+  )
+  assert.ok(holds.some((h) => h.idempotencyKey === "ai:other"))
+})
+
+test("a turn enforces the free bot limit on the plan used for its allowance", async () => {
+  const { getBotUsage } = await import("../lib/teammates")
+  const { FREE_BOT_LIMIT_ERROR } = await import("../lib/billing-policy")
+  const userId = "turn-owner"
+  await plan(userId, "free")
+  await db.insert(schema.bots).values(
+    ["a", "b", "c", "d"].map((id) => ({
+      id,
+      userId,
+      name: id,
+      job: "test",
+      createdAt: new Date(0),
+    }))
+  )
+  await usage.holdUsage(userId, "ai:turn", 500)
+  const allowed = await getBotUsage(userId, "c")
+  assert.equal(allowed.remaining.ai, 999_500)
+  await assert.rejects(getBotUsage(userId, "d"), {
+    message: FREE_BOT_LIMIT_ERROR,
+  })
+  await assert.rejects(getBotUsage(userId, "missing"), {
+    message: FREE_BOT_LIMIT_ERROR,
+  })
+})

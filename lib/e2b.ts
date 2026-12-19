@@ -1,10 +1,4 @@
-import {
-  CommandExitError,
-  Sandbox,
-  SandboxNotFoundError,
-  type SandboxInfo,
-  type SandboxOpts,
-} from "@e2b/desktop"
+import type { Sandbox, SandboxInfo } from "@e2b/desktop"
 import * as Sentry from "@sentry/node"
 import { randomUUID } from "node:crypto"
 import { eq } from "drizzle-orm"
@@ -129,11 +123,19 @@ export async function computerAllowance(sandboxId: string) {
   return usage ? { seconds: usage.remaining.sandbox, tier: usage.tier } : null
 }
 
+// Most turns never touch a desktop. Load the provider and its transport on
+// the first computer operation, keeping the same SDK classes for errors.
+const desktop = () => import("./e2b-desktop")
+
 const lifecycle = createSandboxLifecycle({
-  getInfo: (id) => mapped(() => Sandbox.getInfo(id, providerOptions)),
+  getInfo: (id) =>
+    mapped(async () => (await desktop()).Sandbox.getInfo(id, providerOptions)),
   connect: (id, timeoutMs) =>
-    mapped(() => Sandbox.connect(id, { ...providerOptions, timeoutMs })),
-  pause: (id) => mapped(() => Sandbox.pause(id, providerOptions)),
+    mapped(async () =>
+      (await desktop()).Sandbox.connect(id, { ...providerOptions, timeoutMs })
+    ),
+  pause: (id) =>
+    mapped(async () => (await desktop()).Sandbox.pause(id, providerOptions)),
   meter: meterInfo,
   lock: withSandboxLock,
   tryLock: tryWithSandboxLock,
@@ -183,45 +185,6 @@ export function computerShell(sandbox: Sandbox) {
     shells.set(sandbox.sandboxId, shell)
   }
   return shell
-}
-
-// @e2b/desktop starts the display with `-ac`, which turns X access control off
-// for the server's whole life: any local user could drive the screen, and
-// `xhost -` can't undo it. Account computers start it the same way without
-// `-ac`, and computerShell then admits only the desktop's user.
-class AccountDesktop extends Sandbox {
-  protected override async _start(
-    display: string,
-    opts?: SandboxOpts & { resolution?: [number, number]; dpi?: number }
-  ) {
-    this.display = display
-    const [width, height] = opts?.resolution ?? [1024, 768]
-    const xvfb = await this.commands.run(
-      `Xvfb ${display} -screen 0 ${width}x${height}x24 -retro -dpi ${opts?.dpi ?? 96} -nolisten tcp -nolisten unix`,
-      { background: true, timeoutMs: 0 }
-    )
-    await xvfb.disconnect()
-    if (
-      !(await this.waitAndVerify(
-        `xdpyinfo -display ${display}`,
-        (result) => result.exitCode === 0
-      ))
-    )
-      throw new Error("Could not start Xvfb")
-    const xfce = await this.commands.run("startxfce4", {
-      background: true,
-      timeoutMs: 0,
-    })
-    await xfce.disconnect()
-    if (
-      !(await this.waitAndVerify(
-        "pgrep -x xfce4-session >/dev/null && pgrep -x xfwm4 >/dev/null && pgrep -x xfdesktop >/dev/null",
-        (result) => result.exitCode === 0,
-        60
-      ))
-    )
-      throw new Error("Could not start XFCE")
-  }
 }
 
 // The browser's first start makes its profile and takes a while. Started once
@@ -276,11 +239,14 @@ export function isLegacyTemplate(name: string | null | undefined) {
 
 // The name of the template a computer was made from, as the provider reports it
 export async function sandboxTemplateName(id: string) {
-  const info = await mapped(() => Sandbox.getInfo(id, providerOptions))
+  const info = await mapped(async () =>
+    (await desktop()).Sandbox.getInfo(id, providerOptions)
+  )
   return info.name ?? null
 }
 
 export async function createAccountSandbox(userId: string) {
+  const { Sandbox, AccountDesktop } = await desktop()
   const creationId = randomUUID()
   let sandbox: Sandbox | undefined
   try {
@@ -340,6 +306,7 @@ export async function getDesktopConnection(id: string) {
 }
 
 export async function deleteSandbox(id: string) {
+  const { Sandbox, SandboxNotFoundError } = await desktop()
   await withSandboxLock(id, async () => {
     try {
       await Sandbox.pause(id, providerOptions)
@@ -354,6 +321,7 @@ export async function deleteSandbox(id: string) {
 
 // Metering has its own short row-locked transaction and never waits on a tool.
 export async function meterSandbox(id: string) {
+  const { Sandbox, SandboxNotFoundError } = await desktop()
   try {
     await meterInfo(await Sandbox.getInfo(id, providerOptions))
   } catch (error) {
@@ -366,6 +334,7 @@ export async function meterSandbox(id: string) {
 // True while the provider still has the computer; false only when it is
 // definitively gone. Other errors propagate so a hiccup never reads as missing.
 export async function sandboxExists(id: string) {
+  const { Sandbox, SandboxNotFoundError } = await desktop()
   try {
     await Sandbox.getInfo(id, providerOptions)
     return true
@@ -378,6 +347,7 @@ export async function sandboxExists(id: string) {
 // Whether the provider has the computer paused. One that is gone counts as
 // paused: there is nothing running to protect.
 export async function isSandboxPaused(id: string) {
+  const { Sandbox, SandboxNotFoundError } = await desktop()
   try {
     return (await Sandbox.getInfo(id, providerOptions)).state === "paused"
   } catch (error) {
@@ -394,6 +364,7 @@ export async function meterListedSandbox(info: SandboxInfo) {
 
 // An app computer no account owns. Nothing to bill, so it goes without metering.
 export async function deleteOrphanSandbox(id: string) {
+  const { Sandbox } = await desktop()
   await withSandboxLock(id, async () => {
     const [owner] = await db
       .select({ userId: computers.userId })
@@ -406,6 +377,7 @@ export async function deleteOrphanSandbox(id: string) {
 }
 
 export async function listAppSandboxes() {
+  const { Sandbox } = await desktop()
   const paginator = Sandbox.list({
     ...providerOptions,
     query: { metadata: { app: APP }, state: ["running", "paused"] },
@@ -451,7 +423,7 @@ export async function runSandboxCommand(
     }
   } catch (error) {
     // E2B throws on nonzero exit; the agent needs its output to recover.
-    if (error instanceof CommandExitError) return error
+    if (error instanceof (await desktop()).CommandExitError) return error
     // A folder that doesn't exist yet (a bot's ~/workspace/<project>/ on its
     // first use) is made where the user may make it, and the command runs
     // there; elsewhere the bot reads why instead of a generic failure.
