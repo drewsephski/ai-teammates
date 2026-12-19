@@ -11,7 +11,7 @@ import { generateForYou, type ForYouContext } from "../lib/generate-for-you"
 const remaining = async () => 40_000
 function modelReturning(output: unknown, prompts: string[] = []) {
   return new MockLanguageModelV4({
-    modelId: "glm-5-3-flash",
+    modelId: "gpt-6-luna",
     doStream: async ({ prompt }) => {
       prompts.push(JSON.stringify(prompt))
       return {
@@ -208,8 +208,8 @@ test("one scan prices exploration and ranking with distinct ledger steps", async
     model: modelReturning({ candidates: [] }),
   })
   assert.deepEqual(entries, [
-    [18, 20],
-    [18, 0],
+    [17, 20],
+    [17, 0],
   ])
 })
 test("an allowance lookup failure cannot become a partial scan", async () => {
@@ -249,25 +249,23 @@ test("a ledger failure escapes SDK observers and partial-source recovery", async
 })
 test("a scan cannot spend the exploration cost twice and rechecks account headroom", async () => {
   const budget = createScanBudget(async () => {}, remaining)
-  const inputTokens = 100_000
-  await budget.charge(
-    {
-      inputTokens,
-      outputTokens: 0,
-      totalTokens: inputTokens,
-      inputTokenDetails: {
-        noCacheTokens: inputTokens,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-      },
-      outputTokenDetails: { textTokens: 0, reasoningTokens: 0 },
+  const inputTokens = 150_000
+  const usage = {
+    inputTokens,
+    outputTokens: 0,
+    totalTokens: inputTokens,
+    inputTokenDetails: {
+      noCacheTokens: inputTokens,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
     },
-    20,
-    "glm-5-3-flash"
-  )
+    outputTokenDetails: { textTokens: 0, reasoningTokens: 0 },
+  }
+  await budget.charge(usage, 20, "gpt-6-luna")
   const large = [{ role: "user" as const, content: "x".repeat(40_000) }]
   await assert.rejects(budget.preflight("explore", large, ""), /budget/)
   await budget.preflight("rank", large, "")
+  await budget.charge(usage, 21, "gpt-6-luna")
   // The same input fits a fresh scan, but would cross this scan's combined ceiling.
   const larger = [{ role: "user" as const, content: "x".repeat(90_000) }]
   await createScanBudget(async () => {}, remaining).preflight(
@@ -303,7 +301,7 @@ test("exploration stops and meters the last app read without a model sign-off", 
   }
   let calls = 0
   const model = new MockLanguageModelV4({
-    modelId: "glm-5-3-flash",
+    modelId: "gpt-6-luna",
     doStream: async () => {
       const search = ++calls === 1
       return {

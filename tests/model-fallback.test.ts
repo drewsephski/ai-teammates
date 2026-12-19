@@ -70,7 +70,7 @@ test("Anthropic answers when it can, and the step is priced as Claude", async ()
   const fallbacks: unknown[] = []
   const wrapped = withFallback(
     model("claude-haiku-5-5", answer("From Claude")),
-    model("glm-5-3-flash", answer("From GLM")),
+    model("gpt-6-luna", answer("From Luna")),
     (error) => fallbacks.push(error)
   )
   const steps: string[] = []
@@ -90,7 +90,7 @@ test("a failed Anthropic call is answered by the gateway and priced as the gatew
   const fallbacks: unknown[] = []
   const wrapped = withFallback(
     failing("claude-haiku-5-5", outOfCredit),
-    model("glm-5-3-flash", answer("From GLM")),
+    model("gpt-6-luna", answer("From Luna")),
     (error) => fallbacks.push(error)
   )
   const steps: string[] = []
@@ -102,8 +102,8 @@ test("a failed Anthropic call is answered by the gateway and priced as the gatew
       steps.push(model.modelId)
     },
   })
-  assert.equal(await result.text, "From GLM")
-  assert.deepEqual(steps, ["glm-5-3-flash"])
+  assert.equal(await result.text, "From Luna")
+  assert.deepEqual(steps, ["gpt-6-luna"])
   assert.deepEqual(fallbacks, [outOfCredit])
 })
 
@@ -119,7 +119,7 @@ test("an error Anthropic streams before any output also falls back", async () =>
       },
       { type: "error", error: overloaded },
     ]),
-    model("glm-5-3-flash", answer("From GLM")),
+    model("gpt-6-luna", answer("From Luna")),
     () => {}
   )
   const { stream } = await wrapped.doStream({
@@ -128,10 +128,10 @@ test("an error Anthropic streams before any output also falls back", async () =>
   const parts = await convertReadableStreamToArray(stream)
   assert.ok(
     parts.some(
-      (part) => part.type === "text-delta" && part.delta === "From GLM"
+      (part) => part.type === "text-delta" && part.delta === "From Luna"
     )
   )
-  assert.equal(wrapped.modelId, "glm-5-3-flash")
+  assert.equal(wrapped.modelId, "gpt-6-luna")
 })
 
 test("an error after Anthropic has started answering is not replayed elsewhere", async () => {
@@ -144,7 +144,7 @@ test("an error after Anthropic has started answering is not replayed elsewhere",
       { type: "text-delta", id: "t", delta: "Half" },
       { type: "error", error: cut },
     ]),
-    model("glm-5-3-flash", answer("From GLM")),
+    model("gpt-6-luna", answer("From Luna")),
     () => {
       fellBack = true
     }
@@ -168,7 +168,7 @@ test("a cancelled call is not retried on the gateway", async () => {
   let fellBack = false
   const wrapped = withFallback(
     failing("claude-haiku-5-5", abort),
-    model("glm-5-3-flash", answer("From GLM")),
+    model("gpt-6-luna", answer("From Luna")),
     () => {
       fellBack = true
     }
@@ -188,9 +188,9 @@ test("without an Anthropic key the gateway serves every call", () => {
   const saved = process.env.ANTHROPIC_API_KEY
   try {
     delete process.env.ANTHROPIC_API_KEY
-    assert.equal(chatModel([], { anthropic: true }).modelId, "glm-5-3-flash")
+    assert.equal(chatModel([], { anthropic: true }).modelId, "gpt-6-luna")
     process.env.ANTHROPIC_API_KEY = "  "
-    assert.equal(chatModel([], { anthropic: true }).modelId, "glm-5-3-flash")
+    assert.equal(chatModel([], { anthropic: true }).modelId, "gpt-6-luna")
     process.env.ANTHROPIC_API_KEY = "sk-ant-test"
     assert.equal(chatModel([], { anthropic: true }).modelId, "claude-haiku-5-5")
     assert.equal(
@@ -208,10 +208,10 @@ test("Anthropic serves only an account that allows it, even with the key", () =>
   try {
     process.env.ANTHROPIC_API_KEY = "sk-ant-test"
     // Off unless the caller passes the account's permission
-    assert.equal(chatModel().modelId, "glm-5-3-flash")
-    assert.equal(chatModel([], { anthropic: false }).modelId, "glm-5-3-flash")
-    assert.equal(followUpModel().modelId, "glm-5-3-flash")
-    assert.equal(followUpModel({ anthropic: false }).modelId, "glm-5-3-flash")
+    assert.equal(chatModel().modelId, "gpt-6-luna")
+    assert.equal(chatModel([], { anthropic: false }).modelId, "gpt-6-luna")
+    assert.equal(followUpModel().modelId, "gpt-6-luna")
+    assert.equal(followUpModel({ anthropic: false }).modelId, "gpt-6-luna")
     assert.equal(followUpModel({ anthropic: true }).modelId, "claude-haiku-5-5")
     // An image turn without permission goes to the gateway's vision model
     assert.equal(
@@ -223,7 +223,7 @@ test("Anthropic serves only an account that allows it, even with the key", () =>
           ],
         },
       ]).modelId,
-      "gpt-5-6-luna"
+      "gpt-6-luna"
     )
   } finally {
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY
@@ -262,9 +262,19 @@ test("Claude Haiku is priced per request, by its prompt-length tier", () => {
     chatModelBound(short),
     Math.max(
       chatModelCost(short, "claude-haiku-5-5"),
-      chatModelCost(short, "glm-5-3-flash"),
-      chatModelCost(short, "gpt-5-6-luna")
+      chatModelCost(short, "gpt-6-luna")
     )
+  )
+})
+
+test("GPT-6 Luna prices uncached, read, write and output tokens at the 272K boundary", () => {
+  assert.equal(
+    chatModelCost(usage(271_999, 60_000, 30_000), "gpt-6-luna"),
+    Math.ceil(181_999 * 0.1 + 600 + 3750 + 500)
+  )
+  assert.equal(
+    chatModelCost(usage(272_000, 60_000, 30_000), "gpt-6-luna"),
+    36_400 + 1200 + 7500 + 750
   )
 })
 

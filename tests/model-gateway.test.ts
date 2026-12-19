@@ -5,8 +5,7 @@ import { z } from "zod"
 import { chatModel, chatModelCost } from "../lib/model"
 import { createWebTools } from "../lib/web-tools"
 
-const glm = "glm-5-3-flash"
-const luna = "gpt-5-6-luna"
+const luna = "gpt-6-luna"
 const prompt = [
   {
     role: "user" as const,
@@ -71,7 +70,7 @@ function reply() {
 }
 
 for (const anthropic of [false, true]) {
-  test(`a GLM token-window rejection switches once and bills Luna (Anthropic first: ${anthropic})`, async (t) => {
+  test(`the serving step bills Luna (Anthropic first: ${anthropic})`, async (t) => {
     const calls = gateway(t, (id) => {
       if (id === "claude-haiku-5-5")
         return Response.json(
@@ -81,8 +80,6 @@ for (const anthropic of [false, true]) {
           },
           { status: 529 }
         )
-      if (id === glm)
-        return limited("AI Gateway input token limit for model glm-5-3-flash")
       return reply()
     })
     const prices: number[] = []
@@ -95,19 +92,14 @@ for (const anthropic of [false, true]) {
       },
     })
     assert.equal(await answer.text, "Hello")
-    assert.deepEqual(
-      calls,
-      anthropic ? ["claude-haiku-5-5", glm, luna] : [glm, luna]
-    )
-    assert.deepEqual(prices, [32])
+    assert.deepEqual(calls, anthropic ? ["claude-haiku-5-5", luna] : [luna])
+    assert.deepEqual(prices, [15])
   })
 }
 
 test("Luna keeps web filters optional and honors tools that opt into strict mode", async (t) => {
   let request = ""
-  const calls = gateway(t, (id, body) => {
-    if (id === glm)
-      return limited("AI Gateway input token limit for model " + glm)
+  const calls = gateway(t, (_id, body) => {
     request = body
     return reply()
   })
@@ -121,7 +113,7 @@ test("Luna keeps web filters optional and honors tools that opt into strict mode
     maxRetries: 0,
   })
   assert.equal(await answer.text, "Hello")
-  assert.deepEqual(calls, [glm, luna])
+  assert.deepEqual(calls, [luna])
   const [search, exact] = JSON.parse(request).tools
   assert.equal(search.name, "searchWeb")
   assert.equal(search.strict, false)
@@ -147,18 +139,18 @@ test("no other route or SDK retry on shared limits and ambiguous 429s", async (t
         !error.isRetryable
     )
   }
-  assert.deepEqual(calls, [glm, glm, glm, glm])
+  assert.deepEqual(calls, [luna, luna, luna, luna])
 })
 
-test("a second model limit cannot restart the retry chain", async (t) => {
+test("a Luna limit after Haiku fails cannot restart the chain", async (t) => {
   const calls = gateway(t, (id) =>
     limited("AI Gateway output token limit for model " + id)
   )
   await assert.rejects(
-    async () => chatModel().doStream({ prompt }),
+    async () => chatModel([], { anthropic: true }).doStream({ prompt }),
     (error: unknown) => APICallError.isInstance(error) && !error.isRetryable
   )
-  assert.deepEqual(calls, [glm, luna])
+  assert.deepEqual(calls, ["claude-haiku-5-5", luna])
 })
 
 test("a document stays on the document route even at its limit", async (t) => {

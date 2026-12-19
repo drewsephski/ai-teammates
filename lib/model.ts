@@ -28,8 +28,7 @@ type StreamPart =
 // that accepted AI permission v3 or later (lib/ai-consent.ts); the Neon AI
 // Gateway answers otherwise, or when Anthropic fails the call.
 const claudeModelId = "claude-haiku-5-5"
-const textModelId = "glm-5-3-flash"
-const visionModelId = "gpt-5-6-luna"
+const lunaModelId = "gpt-6-luna"
 
 // ChatGPT model names come from an account-specific catalog. Never send
 // arbitrary provider names or model IDs to diagnostics.
@@ -45,8 +44,7 @@ export function modelTelemetryLabel({
   switch (modelId) {
     case claudeModelId:
       return { "ai.provider": "anthropic", "ai.model": claudeModelId }
-    case textModelId:
-    case visionModelId:
+    case lunaModelId:
       return { "ai.provider": "neon", "ai.model": modelId }
     default:
       return { "ai.provider": "other", "ai.model": "other" }
@@ -59,62 +57,27 @@ export function normalizeFailedToolCalls(prompt: CallOptions["prompt"]) {
   return normalizeToolReplay(prompt)
 }
 
-function hasImages(messages: readonly ModelMessage[]) {
-  return messages.some((message) => {
-    if (message.role === "user" && typeof message.content !== "string") {
-      return message.content.some(
-        (part) =>
-          part.type === "image" ||
-          (part.type === "file" && part.mediaType.startsWith("image/"))
-      )
-    }
-    if (message.role !== "tool") return false
-    return message.content.some(
-      (part) =>
-        part.type === "tool-result" &&
-        part.output.type === "content" &&
-        part.output.value.some(
-          (item) => item.type === "file" && item.mediaType.startsWith("image/")
-        )
-    )
-  })
-}
-
-// The person's latest message and everything since: the only images the model
-// needs to see. Older screenshots stay in the transcript as placeholders, so a
-// single screenshot doesn't move the rest of the chat to the vision model.
-export function currentTurn<T extends { role: string }>(
-  messages: readonly T[]
-) {
-  const start = messages.findLastIndex((message) => message.role === "user")
-  return messages.slice(Math.max(0, start))
-}
-
 // AI SDK 7 gives this older provider file-data for tool screenshots.
 // The native Responses route needs image-data to interpret them as images.
-function withModelDefaults(
-  options: CallOptions,
-  responses: boolean
-): CallOptions {
-  const provider = responses ? "openai" : "neon"
+function withLunaDefaults(options: CallOptions): CallOptions {
   const prompt = withoutEarlierImages(normalizeFailedToolCalls(options.prompt))
   return {
     ...options,
     // Responses can promote omitted strictness to strict mode, requiring
     // every optional argument (including dates on an unfiltered search).
     // Preserve explicit tool choices. The SDK still validates inputs with Zod.
-    tools: responses
-      ? options.tools?.map((tool) =>
-          tool.type === "function" && tool.strict == null
-            ? { ...tool, strict: false }
-            : tool
-        )
-      : options.tools,
+    tools: options.tools?.map((tool) =>
+      tool.type === "function" && tool.strict == null
+        ? { ...tool, strict: false }
+        : tool
+    ),
     providerOptions: {
       ...options.providerOptions,
-      [provider]: {
+      openai: {
+        // The installed gateway SDK only infers reasoning for GPT-5 IDs.
+        forceReasoning: true,
         reasoningEffort: "low",
-        ...options.providerOptions?.[provider],
+        ...options.providerOptions?.openai,
       },
     },
     prompt: prompt.map((message) => {
@@ -145,74 +108,34 @@ function withModelDefaults(
   }
 }
 
-// Neon has independent token windows per model, but also account-wide caps.
-// Only the explicit per-model denial permits a switch. A generic 429 or the
-// tpm_rate_limited code alone doesn't distinguish the two.
-// https://neon.com/docs/ai-gateway/recipes/model-fallback
-class GatewayRateLimit extends APICallError {
-  readonly perModel: boolean
-
-  constructor(error: APICallError) {
-    super({
-      message: "Neon AI Gateway rate limit reached",
-      url: error.url,
-      requestBodyValues: undefined,
-      statusCode: 429,
-      // Don't let SDK retries replay the chain after a minute-long Retry-After.
-      isRetryable: false,
-    })
-    this.perModel = /AI Gateway (?:input|output) token limit for model\b/i.test(
-      error.message
-    )
-  }
-}
-
+// Luna is the final route. A gateway 429 must not replay the entire chain
+// after a long Retry-After delay, including an already failed Haiku call.
 async function gatewayRequest<T>(request: PromiseLike<T>): Promise<T> {
   try {
     return await request
   } catch (error) {
-    if (APICallError.isInstance(error) && error.statusCode === 429)
-      throw new GatewayRateLimit(error)
-    throw error
+    if (!APICallError.isInstance(error) || error.statusCode !== 429) throw error
+    throw new APICallError({
+      message: "Neon AI Gateway rate limit reached",
+      url: error.url,
+      requestBodyValues: undefined,
+      statusCode: 429,
+      isRetryable: false,
+    })
   }
 }
 
-// A rejected text request has produced no output or tool call. Luna can
-// serve it through the same gateway, with its own pricing and token budget.
-// Images and PDFs require Luna and must never fall back to text-only GLM.
-function gatewayModel(messages: readonly ModelMessage[]): Model {
-  const vision =
-    hasImages(currentTurn(messages)) ||
-    messages.some(
-      (message) =>
-        message.role === "user" &&
-        typeof message.content !== "string" &&
-        message.content.some(
-          (part) => part.type === "file" && part.mediaType === "application/pdf"
-        )
-    )
-  const luna = neonModel(visionModelId)
-  if (vision) return luna
-  return withFallback(
-    neonModel(textModelId),
-    luna,
-    () => Sentry.logger.info("GLM token limit reached, using Luna"),
-    (error) => error instanceof GatewayRateLimit && error.perModel
-  )
-}
-
-function neonModel(modelId: typeof textModelId | typeof visionModelId): Model {
-  const model = neon(modelId)
-  const responses = modelId === visionModelId
+function lunaModel(): Model {
+  const model = neon(lunaModelId)
   const gateway: GatewayModel = {
     specificationVersion: model.specificationVersion,
     provider: model.provider,
     modelId: model.modelId,
     supportedUrls: model.supportedUrls,
     doGenerate: (options) =>
-      gatewayRequest(model.doGenerate(withModelDefaults(options, responses))),
+      gatewayRequest(model.doGenerate(withLunaDefaults(options))),
     doStream: (options) =>
-      gatewayRequest(model.doStream(withModelDefaults(options, responses))),
+      gatewayRequest(model.doStream(withLunaDefaults(options))),
   }
   // Lifts the gateway's older provider to the interface Anthropic's uses
   return wrapLanguageModel({ model: gateway, middleware: [] })
@@ -291,8 +214,7 @@ async function started(result: ModelStream): Promise<ModelStream> {
 export function withFallback(
   primary: Model,
   fallback: Model,
-  onFallback: (error: unknown) => void,
-  shouldFallback: (error: unknown) => boolean = () => true
+  onFallback: (error: unknown) => void
 ): Model {
   let served = primary
   async function call<T>(
@@ -303,7 +225,7 @@ export function withFallback(
     try {
       return await run(primary)
     } catch (error) {
-      if (signal?.aborted || !shouldFallback(error)) throw error
+      if (signal?.aborted) throw error
       onFallback(error)
       served = fallback
       return run(fallback)
@@ -359,7 +281,7 @@ export function reportModelStreamError({ error }: { error: unknown }) {
 
 function reportFallback(error: unknown) {
   Sentry.logger.warn(
-    "Anthropic unavailable; using Neon AI Gateway",
+    "Anthropic unavailable, using Luna via Neon",
     modelErrorFields(error)
   )
 }
@@ -371,13 +293,13 @@ export type ChatModelOptions = {
 }
 
 // Every app-funded call: Claude Haiku when ANTHROPIC_API_KEY is set and the
-// account allows Anthropic, with the Neon AI Gateway as the fallback;
-// otherwise the gateway alone.
+// account allows Anthropic, with Luna via Neon as the fallback.
+// Without that permission or key, only Luna receives the request.
 export function chatModel(
-  messages: readonly ModelMessage[] = [],
+  _messages?: readonly ModelMessage[],
   { anthropic = false }: ChatModelOptions = {}
 ): Model {
-  const gateway = gatewayModel(messages)
+  const gateway = lunaModel()
   if (!anthropic || !process.env.ANTHROPIC_API_KEY?.trim()) return gateway
   return withFallback(claudeModel(), gateway, reportFallback)
 }
@@ -390,29 +312,24 @@ export function followUpModel(options: ChatModelOptions = {}): Model {
 
 // Dollars per million tokens: Claude's from Anthropic's pricing (cache reads
 // 0.1x input, five-minute cache writes 1.25x, a higher tier above 100K input
-// tokens), the gateway models' from https://neon.com/models.json.
+// tokens), Luna's from https://neon.com/models.json.
 function modelPricing(modelId: string, inputTokens: number) {
   switch (modelId) {
     case claudeModelId:
       return inputTokens > 100_000
         ? { input: 0.5, cachedInput: 0.05, cacheWrite: 0.625, output: 2.5 }
         : { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 }
-    case textModelId:
-      return { input: 0.15, cachedInput: 0.03, cacheWrite: 0.15, output: 0.5 }
-    case visionModelId:
+    case lunaModelId:
       return inputTokens >= 272_000
-        ? { input: 0.4, cachedInput: 0.04, cacheWrite: 0.5, output: 1.8 }
-        : { input: 0.2, cachedInput: 0.02, cacheWrite: 0.25, output: 1.2 }
+        ? { input: 0.2, cachedInput: 0.02, cacheWrite: 0.25, output: 0.75 }
+        : { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 }
     default:
       throw new Error(`No usage pricing configured for model: ${modelId}`)
   }
 }
 
 // Calculate per request: Luna's and Claude's tiers depend on that request's input.
-export function chatModelCost(
-  usage: LanguageModelUsage,
-  modelId = textModelId
-) {
+export function chatModelCost(usage: LanguageModelUsage, modelId: string) {
   const inputTokens = usage.inputTokens ?? 0
   const cachedInputTokens = Math.min(
     inputTokens,
@@ -437,7 +354,7 @@ export function chatModelCost(
 // budget checks made before the call
 export function chatModelBound(usage: LanguageModelUsage) {
   return Math.max(
-    ...[claudeModelId, textModelId, visionModelId].map((modelId) =>
+    ...[claudeModelId, lunaModelId].map((modelId) =>
       chatModelCost(usage, modelId)
     )
   )

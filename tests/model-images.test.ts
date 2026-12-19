@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { ModelMessage } from "ai"
 
-import { chatModel, currentTurn, withoutEarlierImages } from "../lib/model"
+import { chatModel, withoutEarlierImages } from "../lib/model"
 
 const image = {
   type: "image-data" as const,
@@ -50,15 +50,6 @@ test("only the current turn's images reach the model", () => {
   assert.equal(result[2].content[0].output.value[0].type, "text")
   // The current turn keeps its screenshot
   assert.equal(result[4].content[0].output.value[0].type, "image-data")
-  assert.deepEqual(
-    currentTurn([
-      { role: "user" },
-      { role: "assistant" },
-      { role: "user" },
-      { role: "tool" },
-    ]),
-    [{ role: "user" }, { role: "tool" }]
-  )
 })
 
 test("the vision gateway keeps the PDF and current screenshot but omits earlier images", async (t) => {
@@ -130,9 +121,6 @@ test("PDF attachments and follow-up questions use a document-capable gateway mod
     { role: "assistant" as const, content: "Here is the summary." },
     { role: "user" as const, content: "What does the second page say?" },
   ]
-  assert.equal(
-    chatModel(messages, { anthropic: false }).modelId,
-    "gpt-5-6-luna"
-  )
+  assert.equal(chatModel(messages, { anthropic: false }).modelId, "gpt-6-luna")
   assert.deepEqual(withoutEarlierImages(messages)[0].content, [document])
 })

@@ -98,7 +98,7 @@ test("malformed or truncated suggestions report failure without losing usage acc
   }
 })
 
-test("production recommendations use GLM with low reasoning and structured output", async () => {
+test("recommendations without Anthropic permission use Luna with low reasoning and structured output", async () => {
   const originalUrl = process.env.NEON_AI_GATEWAY_BASE_URL
   const originalToken = process.env.NEON_AI_GATEWAY_TOKEN
   process.env.NEON_AI_GATEWAY_BASE_URL = "https://gateway.example.test"
@@ -119,31 +119,34 @@ test("production recommendations use GLM with low reasoning and structured outpu
     "fetch",
     async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(init?.body as string)
-      assert.equal(body.model, "glm-5-3-flash")
-      assert.equal(body.reasoning_effort, "low")
-      assert.equal(body.max_tokens, 1500)
-      assert.equal(body.response_format.type, "json_schema")
-      assert.equal(
-        body.response_format.json_schema.schema.properties.suggestions.maxItems,
-        3
-      )
+      assert.equal(body.model, "gpt-6-luna")
+      assert.equal(body.reasoning.effort, "low")
+      assert.equal(body.max_output_tokens, 1500)
+      assert.equal(body.text.format.type, "json_schema")
+      assert.equal(body.text.format.schema.properties.suggestions.maxItems, 3)
       assert.equal(body.tools, undefined)
+      const item = {
+        type: "message",
+        id: "msg_1",
+        role: "assistant",
+        content: [],
+      }
       const chunks = [
+        { type: "response.output_item.added", output_index: 0, item },
         {
-          choices: [
-            {
-              index: 0,
-              delta: { content: JSON.stringify({ suggestions }) },
-              finish_reason: null,
-            },
-          ],
+          type: "response.output_text.delta",
+          item_id: item.id,
+          delta: JSON.stringify({ suggestions }),
         },
+        { type: "response.output_item.done", output_index: 0, item },
         {
-          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-          usage: {
-            prompt_tokens: 50,
-            completion_tokens: 800,
-            completion_tokens_details: { reasoning_tokens: 700 },
+          type: "response.completed",
+          response: {
+            usage: {
+              input_tokens: 50,
+              output_tokens: 800,
+              output_tokens_details: { reasoning_tokens: 700 },
+            },
           },
         },
       ]

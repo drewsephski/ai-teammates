@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { auth } from "@clerk/nextjs/server"
+import { auth, currentUser } from "@clerk/nextjs/server"
 import { formatDistanceToNowStrict } from "date-fns"
 
 import { buttonVariants } from "@/components/ui/button"
@@ -21,6 +21,9 @@ import {
 import { getUsage } from "@/lib/usage"
 import { periodEndLabel } from "@/lib/usage-notice"
 import { ChatGPTPlanCard } from "@/components/chatgpt-plan-card"
+import { recordAIConsent } from "@/actions/ai-consent"
+import { AnthropicPermission } from "@/components/anthropic-permission"
+import { allowsAnthropic, consentVersionOf } from "@/lib/ai-consent"
 import { chatGPTAuthMessages } from "@/components/chatgpt-auth-option"
 
 const hours = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 })
@@ -66,10 +69,11 @@ export default async function Page({
 }) {
   const { userId } = await auth.protect()
 
-  const [usage, params] = await Promise.all([
+  const [usage, params, user] = await Promise.all([
     // Fresh from Clerk: this is where people look right after upgrading
     getUsage(userId, { fresh: true }),
     searchParams,
+    currentUser().catch(() => null),
   ])
 
   const { period, used, limits } = usage
@@ -158,6 +162,14 @@ export default async function Page({
             Start your {proTrial}
           </Link>
         )}
+        <AnthropicPermission
+          saveAction={recordAIConsent}
+          allowed={
+            user?.id === userId
+              ? allowsAnthropic(consentVersionOf(user.privateMetadata))
+              : null
+          }
+        />
         <ChatGPTPlanCard />
       </div>
     </section>

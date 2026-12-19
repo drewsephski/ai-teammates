@@ -28,7 +28,7 @@ export default function PrivacyPage() {
           name: "Privacy policy",
           description:
             "How Krafty collects, uses, and handles your information.",
-          dateModified: "2026-10-27",
+          dateModified: "2026-12-19",
           isPartOf: { "@id": `${siteUrl}/#website` },
           breadcrumb: breadcrumbJsonLd([
             { name: "Home", path: "/" },
@@ -37,7 +37,7 @@ export default function PrivacyPage() {
         }}
       />
       <h1>Privacy policy</h1>
-      <p>Last updated: November 1, 2026</p>
+      <p>Last updated: December 19, 2026</p>
       <p>
         Krafty provides AI teammates, connected tools, and cloud computers. This
         policy describes how information is handled when you use kraftybot.app
@@ -138,15 +138,14 @@ export default function PrivacyPage() {
         Messages, instructions, relevant conversation context, saved memories,
         tool results, information from connected apps used for your request or
         for suggestions, and files or screenshots needed for your request are
-        processed by AI model providers: Anthropic (Claude), and Neon’s AI
-        gateway, whose models are hosted by Databricks. The gateway currently
-        uses GLM, a Z.ai model, for text, and GPT from OpenAI when the request
-        includes an image. Anthropic answers for accounts that have accepted the
-        app’s current AI data sharing request, when it is available, and the
-        gateway answers otherwise. Saved memories are also turned into search
-        data by an embedding model through the same gateway. Providers process
-        this information under their own applicable terms and privacy policies.
-        Avoid submitting information you are not authorized to share.
+        processed by AI model providers. With your account’s permission, Krafty
+        uses Anthropic’s Claude for text, tools and images. Without permission
+        or when Claude is unavailable, Krafty uses OpenAI’s GPT through Neon’s
+        AI gateway. You can change Anthropic permission on the Usage page. Saved
+        memories are also turned into search data by an embedding model through
+        the same gateway. Providers process this information under their own
+        applicable terms and privacy policies. Avoid submitting information you
+        are not authorized to share.
       </p>
       <p>
         The mobile app asks for permission before enabling AI features. You can

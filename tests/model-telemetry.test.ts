@@ -19,7 +19,7 @@ test("only the serving model, cache buckets, token counts and latencies leave th
   })
   const fallback = new MockLanguageModelV4({
     provider: "private-provider",
-    modelId: "glm-5-3-flash",
+    modelId: "gpt-6-luna",
     doStream: async () => ({
       stream: simulateReadableStream({
         chunks: [
@@ -54,7 +54,7 @@ test("only the serving model, cache buckets, token counts and latencies leave th
   assert.deepEqual(fields, {
     "ai.surface": "chat",
     "ai.provider": "neon",
-    "ai.model": "glm-5-3-flash",
+    "ai.model": "gpt-6-luna",
     "ai.response_ms": step.performance.responseTimeMs,
     "ai.first_output_ms": step.performance.timeToFirstOutputMs,
     "ai.input_tokens": 12,

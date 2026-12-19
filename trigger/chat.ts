@@ -977,7 +977,7 @@ export const chatAgent = chat
           if (row.userId !== userId) return
           const suggest = async () => {
             // Leave room for this bounded auxiliary call; never spend a depleted
-            // Krafty allowance. Recommendations always use the app's GLM model.
+            // Krafty allowance. Recommendations use app funding even on a ChatGPT plan.
             // getUsage already counts the turn's held cost.
             const unrecordedCost = turnModelUsage.cost - turnModelUsage.held
             if (currentUsage.remaining.ai - unrecordedCost < 10_000) return
