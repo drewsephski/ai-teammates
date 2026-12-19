@@ -58,6 +58,7 @@ export function GiftContent({
     )
   return (
     <GiftReveal
+      key={token}
       token={token}
       gift={preview}
       account={account}
@@ -80,14 +81,14 @@ function GiftReveal({
   device: MobilePlatform | null
   opened: boolean
 }) {
-  const [claimed, setClaimed] = useState<{
+  const [receipt, setClaimed] = useState<{
     endsAt: Date
     chatId: string | null
-  } | null>(
+  } | null>(null)
+  const claimed =
     gift.state === "yours" && gift.endsAt
-      ? { endsAt: gift.endsAt, chatId: null }
-      : null
-  )
+      ? { endsAt: gift.endsAt, chatId: gift.chatId ?? null }
+      : receipt
 
   return (
     <GiftStage
@@ -179,6 +180,15 @@ function Revealed({
       }
       focusOnMount={focusOnMount}
     >
+      <div className={styles.app}>
+        <GiftDownloads />
+        <p className={styles.fine}>
+          {gift.bots.length
+            ? "Claim your gift below to save your bots to your Krafty account."
+            : "Claim your gift below to activate Krafty Pro."}{" "}
+          Then use the same account in the app.
+        </p>
+      </div>
       <section className={styles.inside} aria-labelledby="inside-title">
         <h2 id="inside-title" className={styles.label}>
           What’s inside
@@ -294,8 +304,7 @@ function Revealed({
               I already have an account
             </Link>
             <p className={styles.fine}>
-              Sign in the same way here and in the app later. With Apple, pick
-              the same Apple Account both times.
+              If you use Apple, choose the same Apple Account both times.
               {gift.emailHint && " Hide My Email may show a different address."}
             </p>
           </>
@@ -335,7 +344,6 @@ function Claimed({
 }) {
   const { ended } = gift
   const web = claimed.chatId ? `/chats/${claimed.chatId}` : "/workspace"
-  const justClaimed = gift.state === "available" && !ended
   const ready =
     gift.bots.length === 1
       ? `${gift.bots[0].name} is ready when you are. `
@@ -376,7 +384,7 @@ function Claimed({
           <>Your gifted Pro access ended on {until}.</>
         ) : (
           <>
-            {justClaimed && ready}
+            {claimed.chatId && ready}
             Krafty Pro runs until {until}, then simply ends. Nothing to cancel.
           </>
         )}
@@ -457,9 +465,12 @@ function GiftNotice({
             : notices[state].body}
         </p>
         {showSignIn ? (
-          <Link href={signInHref} prefetch={false} className={landing.button}>
-            Sign in to Krafty
-          </Link>
+          <>
+            <Link href={signInHref} prefetch={false} className={landing.button}>
+              Sign in to Krafty
+            </Link>
+            <GiftDownloads />
+          </>
         ) : (
           <Link href="/" className={landing.secondaryButton}>
             Go to Krafty

@@ -6,6 +6,7 @@ export function GiftDownloads() {
     <nav aria-label="Download Krafty" className={styles.downloads}>
       <a
         href={iosAppStoreUrl}
+        target="_blank"
         rel="noreferrer"
         aria-label="Download for iPhone on the US App Store"
       >

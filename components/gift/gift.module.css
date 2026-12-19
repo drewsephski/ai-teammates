@@ -65,6 +65,13 @@
 .app > nav {
   width: 100%;
 }
+.notice > nav {
+  --ivory: var(--gift-ink);
+  width: 100%;
+}
+.app:first-child {
+  margin-top: 22px;
+}
 .page .label {
   color: var(--gift-muted);
   font-size: 12px;

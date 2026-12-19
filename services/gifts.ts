@@ -1,10 +1,12 @@
 import * as Sentry from "@sentry/node"
-import { and, count, desc, eq, gt, isNull, sql } from "drizzle-orm"
+import { and, count, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm"
 
 import { db } from "@/db"
 import {
   bots,
   botInsertSchema,
+  chatMembers,
+  chats,
   giftCreateSchema,
   gifts,
   routines,
@@ -166,6 +168,41 @@ async function giftForToken(token: string, secret: string) {
   return gift ?? null
 }
 
+function starterId(userId: string, giftId: string, index: number) {
+  return teamOperationId(userId, "gift-bot", `${giftId}:${index}`)
+}
+
+// Reopen the original direct chats in gift order. Respect edits and deletions
+// instead of treating the card's original descriptions as the current team.
+async function claimedStarters(
+  userId: string,
+  gift: Gift,
+  reader: Pick<typeof db, "select"> = db
+) {
+  if (!gift.starterBots.length) return []
+  const chatIds = gift.starterBots.map(
+    (_, index) => `chat_${starterId(userId, gift.id, index)}`
+  )
+  const rows = await reader
+    .select({
+      chatId: chats.id,
+      bot: { name: bots.name, job: bots.job, avatar: bots.avatar },
+    })
+    .from(chats)
+    .innerJoin(chatMembers, eq(chatMembers.chatId, chats.id))
+    .innerJoin(bots, eq(bots.id, chatMembers.botId))
+    .where(
+      and(
+        eq(chats.userId, userId),
+        eq(bots.userId, userId),
+        eq(chats.kind, "direct"),
+        inArray(chats.id, chatIds)
+      )
+    )
+  const byChat = new Map(rows.map((row) => [row.chatId, row]))
+  return chatIds.flatMap((id) => byChat.get(id) ?? [])
+}
+
 export type GiftPreview =
   | { state: "invalid" | "revoked" | "expired" | "claimed" }
   | {
@@ -186,9 +223,32 @@ export type GiftPreview =
       }[]
       // Masked, so the holder knows which account to use
       emailHint: string | null
+      chatId?: string | null
       endsAt: Date | null
       ended: boolean
     }
+
+function previewStarter({ name, job, avatar, routine }: GiftStarterBot) {
+  return {
+    name,
+    job,
+    avatar,
+    ...(routine && {
+      routine: {
+        title: routine.title,
+        schedule: {
+          kind: routine.schedule.kind,
+          time: routine.schedule.time,
+          days: routine.schedule.days,
+        },
+        ...(routine.schedule.series && {
+          weeks: routine.schedule.series.questions.length,
+          description: describeSchedule(routine.schedule, "UTC"),
+        }),
+      },
+    }),
+  }
+}
 
 // What the gift page shows the person holding the link. The message is shown
 // only while the gift can be claimed, and to the account that claimed it.
@@ -203,6 +263,7 @@ export async function previewGift(
   const status: GiftStatus = giftStatus(gift, now)
   const yours = status === "claimed" && gift.claimedBy === viewerId
   if (status !== "available" && !yours) return { state: status }
+  const team = yours && viewerId ? await claimedStarters(viewerId, gift) : null
   return {
     state: yours ? "yours" : "available",
     recipientName: gift.recipientName,
@@ -210,25 +271,10 @@ export async function previewGift(
     message: gift.message,
     months: gift.months,
     computerHours: gift.sandboxAllowance / 3600,
-    bots: gift.starterBots.map(({ name, job, avatar, routine }) => ({
-      name,
-      job,
-      avatar,
-      ...(routine && {
-        routine: {
-          title: routine.title,
-          schedule: {
-            kind: routine.schedule.kind,
-            time: routine.schedule.time,
-            days: routine.schedule.days,
-          },
-          ...(routine.schedule.series && {
-            weeks: routine.schedule.series.questions.length,
-            description: describeSchedule(routine.schedule, "UTC"),
-          }),
-        },
-      }),
-    })),
+    ...(team && { chatId: team[0]?.chatId ?? null }),
+    bots: team
+      ? team.map(({ bot }) => bot)
+      : gift.starterBots.map(previewStarter),
     emailHint: gift.recipientEmail ? maskEmail(gift.recipientEmail) : null,
     endsAt: yours ? gift.endsAt : null,
     ended: yours && !isGiftActive(gift, now),
@@ -286,7 +332,14 @@ export async function claimGift(
     if (denied) return { error: denied }
     // A successful transaction already created every starter. Never recreate
     // bots the owner subsequently removed or dispatch another opening turn.
-    if (current.claimedBy) return { endsAt: current.endsAt!, starters: [] }
+    if (current.claimedBy) {
+      const team = await claimedStarters(userId, current, tx)
+      return {
+        endsAt: current.endsAt!,
+        starters: [],
+        chatId: team[0]?.chatId ?? null,
+      }
+    }
 
     const at = new Date(now)
     const [running] = await tx
@@ -338,7 +391,7 @@ export async function claimGift(
 
     const starters = []
     for (const [index, starter] of current.starterBots.entries()) {
-      const id = teamOperationId(userId, "gift-bot", `${current.id}:${index}`)
+      const id = starterId(userId, current.id, index)
       const chatId = `chat_${id}`
       const bot = await insertTeammate(
         tx,
@@ -376,7 +429,7 @@ export async function claimGift(
             : starter.brief,
       })
     }
-    return { endsAt, starters }
+    return { endsAt, starters, chatId: starters[0]?.chatId ?? null }
   })
   if (!outcome.starters) return { ok: false, error: outcome.error }
   forgetAccountPlan(userId)
@@ -398,6 +451,6 @@ export async function claimGift(
   return {
     ok: true,
     endsAt: outcome.endsAt,
-    chatId: outcome.starters[0]?.chatId ?? null,
+    chatId: outcome.chatId,
   }
 }

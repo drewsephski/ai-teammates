@@ -22,6 +22,7 @@ import { ROUTINE_LIMITS } from "../lib/routine-policy"
 import { giftMessages } from "../lib/gift-policy"
 import { giftRequestToken, giftToken, verifyGiftToken } from "../lib/gift-links"
 import { publicBot, publicChat } from "../lib/api-shapes"
+import { sidebarSections } from "../lib/sidebar-order"
 import { isAdminUser } from "../lib/admin-policy"
 
 let database: Awaited<ReturnType<typeof startTestDatabase>>
@@ -134,6 +135,63 @@ test("one account wins a contested gift, with one prepared team visible through 
   assert.ok((await service.claimGift(owner, gift.token, options)).ok)
   assert.deepEqual(await listBots(owner), [])
   assert.equal(queue.length, 3)
+})
+
+test("reopening and retrying a gift return the saved mobile chats in gift order and respect deletions", async () => {
+  const owner = "returning-owner"
+  const gift = await create()
+  const result = await service.claimGift(owner, gift.token, deps)
+  assert.ok(result.ok && result.chatId)
+  const { listChats } = await import("../services/chats")
+  const { listBots, deleteBot } = await import("../services/bots")
+  const sidebar = sidebarSections(
+    await listChats(owner),
+    await listBots(owner),
+    []
+  )
+  const conversations = sidebar.conversations.map(publicChat)
+  assert.equal(conversations.length, draft.bots.length)
+  const first = conversations.find((chat) => chat.id === result.chatId)
+  const second = conversations.find((chat) => chat.bots[0].name === "Writer")
+  assert.ok(first && second)
+  assert.equal(first.bots[0].name, "Researcher")
+  const reopen = () => service.previewGift(gift.token, owner, { secret })
+  const view = await reopen()
+  assert.ok(view.state === "yours")
+  assert.equal(view.chatId, result.chatId)
+  assert.deepEqual(
+    view.bots.map((bot) => bot.name),
+    draft.bots.map((bot) => bot.name)
+  )
+  assert.doesNotMatch(JSON.stringify(view), /Private instructions/)
+  assert.deepEqual(await service.previewGift(gift.token, null, { secret }), {
+    state: "claimed",
+  })
+  assert.deepEqual(await service.claimGift(owner, gift.token, deps), result)
+
+  const erase = async () => {}
+  await deleteBot(owner, first.bots[0].id, erase)
+  await db
+    .update(bots)
+    .set({ name: "Editor" })
+    .where(eq(bots.id, second.bots[0].id))
+  const updated = await reopen()
+  assert.ok(updated.state === "yours")
+  assert.equal(updated.chatId, second.id)
+  assert.deepEqual(
+    updated.bots.map((bot) => bot.name),
+    ["Editor", "Partner"]
+  )
+  assert.deepEqual(await service.claimGift(owner, gift.token, deps), {
+    ...result,
+    chatId: second.id,
+  })
+  for (const bot of await listBots(owner)) await deleteBot(owner, bot.id, erase)
+  const empty = await reopen()
+  assert.ok(empty.state === "yours")
+  assert.equal(empty.chatId, null)
+  assert.deepEqual(empty.bots, [])
+  assert.deepEqual(await listChats(owner), [])
 })
 
 test("a gift supports a large starter team, another bot and unrestricted app connections until revoked", async () => {

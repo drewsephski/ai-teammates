@@ -80,7 +80,17 @@ const props = {
   account: null,
   device: "ios" as const,
 }
-test("unwrapping a real gift keeps its details and sends both auth links back to the opened gift", () => {
+function assertDownloads(view: ReturnType<typeof render>) {
+  const iphone = view.getByRole("link", { name: /iPhone.*App Store/ })
+  assert.equal(iphone.getAttribute("href"), iosAppStoreUrl)
+  assert.equal(iphone.getAttribute("target"), "_blank")
+  assert.equal(iphone.getAttribute("rel"), "noreferrer")
+  const android = view.getByRole("link", { name: /Android/ })
+  assert.equal(android.getAttribute("href"), androidDownloadPath)
+  assert.equal(android.getAttribute("rel"), "noreferrer")
+}
+
+test("unwrapping a real gift offers downloads and sends both auth links back to the opened gift", () => {
   const view = render(<GiftContent {...props} opened={false} />)
   assert.ok(view.getByRole("heading", { name: "A gift for Riley" }))
   assert.equal(view.queryByRole("link"), null)
@@ -91,10 +101,18 @@ test("unwrapping a real gift keeps its details and sends both auth links back to
   assert.ok(view.getByText("Researcher"))
   assert.ok(view.getByText(/r••••@example.com/))
   assert.equal(view.queryByRole("button"), null)
+  assertDownloads(view)
+  assert.ok(view.getByText(/save your bots to your Krafty account/))
   const back = encodeURIComponent(`/gift/${props.token}?opened=1`)
-  assert.deepEqual(
-    view.getAllByRole("link").map((link) => link.getAttribute("href")),
-    [`/sign-up?redirect_url=${back}`, `/sign-in?redirect_url=${back}`]
+  assert.equal(
+    view.getByRole("link", { name: /Create an account/ }).getAttribute("href"),
+    `/sign-up?redirect_url=${back}`
+  )
+  assert.equal(
+    view
+      .getByRole("link", { name: /already have an account/ })
+      .getAttribute("href"),
+    `/sign-in?redirect_url=${back}`
   )
   view.unmount()
 })
@@ -123,6 +141,7 @@ test("a signed-in recipient must explicitly claim, even after returning from sig
       fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
     assert.equal(view.queryByRole("button", { name: "Unwrap your gift" }), null)
     assert.equal(claims, 0)
+    assertDownloads(view)
     assert.ok(view.getByText("Claiming as riley@example.com."))
     const claimButton = view.getByRole("button", { name: "Claim your gift" })
     fireEvent.click(claimButton)
@@ -131,6 +150,7 @@ test("a signed-in recipient must explicitly claim, even after returning from sig
     fireEvent.click(claimButton)
     await view.findByText("It’s yours, Riley.")
     assert.equal(claims, 2)
+    assertDownloads(view)
     assert.equal(
       view
         .getByRole("link", { name: /Continue on the web/ })
@@ -141,7 +161,16 @@ test("a signed-in recipient must explicitly claim, even after returning from sig
   }
 })
 
-test("a claimed gift skips unwrapping and offers both app downloads", () => {
+test("a signed-out return to a claimed card offers downloads without exposing the team", () => {
+  const view = render(
+    <GiftContent {...props} opened preview={{ state: "claimed" }} />
+  )
+  assertDownloads(view)
+  assert.ok(view.getByRole("link", { name: "Sign in to Krafty" }))
+  assert.equal(view.queryByText("Ari"), null)
+})
+
+test("a claimed gift skips unwrapping and restores the saved chat alongside both downloads", () => {
   const claimed = render(
     <GiftContent
       {...props}
@@ -149,6 +178,7 @@ test("a claimed gift skips unwrapping and offers both app downloads", () => {
       preview={{
         ...props.preview,
         state: "yours",
+        chatId: "saved",
         endsAt: new Date("2027-06-01"),
       }}
       account={{
@@ -164,10 +194,10 @@ test("a claimed gift skips unwrapping and offers both app downloads", () => {
     claimed
       .getByRole("link", { name: /Continue on the web/ })
       .getAttribute("href"),
-    "/workspace"
+    "/chats/saved"
   )
-  assert.ok(claimed.getByRole("link", { name: /Android/ }))
-  assert.ok(claimed.getByRole("link", { name: /iPhone/ }))
+  assertDownloads(claimed)
+  assert.ok(claimed.getByText(/Ari is ready/))
 })
 
 test("a gift shows the schedule before either explicit start or paused claim", async () => {
