@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
-import { APICallError, streamText } from "ai"
+import { APICallError, streamText, tool } from "ai"
+import { z } from "zod"
 import { chatModel, chatModelCost } from "../lib/model"
+import { createWebTools } from "../lib/web-tools"
 
 const glm = "glm-5-3-flash"
 const luna = "gpt-5-6-luna"
@@ -12,7 +14,10 @@ const prompt = [
   },
 ]
 
-function gateway(t: TestContext, respond: (id: string) => Response) {
+function gateway(
+  t: TestContext,
+  respond: (id: string, body: string) => Response
+) {
   const calls: string[] = []
   for (const [key, value] of Object.entries({
     NEON_AI_GATEWAY_BASE_URL: "https://gateway.example.test",
@@ -32,7 +37,7 @@ function gateway(t: TestContext, respond: (id: string) => Response) {
     async (_url: unknown, init: RequestInit) => {
       const { model } = JSON.parse(String(init.body))
       calls.push(model)
-      return respond(model)
+      return respond(model, String(init.body))
     }
   )
   return calls
@@ -97,6 +102,33 @@ for (const anthropic of [false, true]) {
     assert.deepEqual(prices, [32])
   })
 }
+
+test("Luna keeps web filters optional and honors tools that opt into strict mode", async (t) => {
+  let request = ""
+  const calls = gateway(t, (id, body) => {
+    if (id === glm)
+      return limited("AI Gateway input token limit for model " + glm)
+    request = body
+    return reply()
+  })
+  const answer = streamText({
+    model: chatModel(),
+    prompt: "Hello",
+    tools: {
+      searchWeb: createWebTools().searchWeb,
+      exact: tool({ strict: true, inputSchema: z.object({ id: z.string() }) }),
+    },
+    maxRetries: 0,
+  })
+  assert.equal(await answer.text, "Hello")
+  assert.deepEqual(calls, [glm, luna])
+  const [search, exact] = JSON.parse(request).tools
+  assert.equal(search.name, "searchWeb")
+  assert.equal(search.strict, false)
+  assert.ok(search.parameters.required.includes("query"))
+  assert.ok(!search.parameters.required.includes("startDate"))
+  assert.equal(exact.strict, true)
+})
 
 test("no other route or SDK retry on shared limits and ambiguous 429s", async (t) => {
   let message = ""

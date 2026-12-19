@@ -92,11 +92,24 @@ export function currentTurn<T extends { role: string }>(
 
 // AI SDK 7 gives this older provider file-data for tool screenshots.
 // The native Responses route needs image-data to interpret them as images.
-function withModelDefaults(options: CallOptions, vision: boolean): CallOptions {
-  const provider = vision ? "openai" : "neon"
+function withModelDefaults(
+  options: CallOptions,
+  responses: boolean
+): CallOptions {
+  const provider = responses ? "openai" : "neon"
   const prompt = withoutEarlierImages(normalizeFailedToolCalls(options.prompt))
   return {
     ...options,
+    // Responses can promote omitted strictness to strict mode, requiring
+    // every optional argument (including dates on an unfiltered search).
+    // Preserve explicit tool choices. The SDK still validates inputs with Zod.
+    tools: responses
+      ? options.tools?.map((tool) =>
+          tool.type === "function" && tool.strict == null
+            ? { ...tool, strict: false }
+            : tool
+        )
+      : options.tools,
     providerOptions: {
       ...options.providerOptions,
       [provider]: {
@@ -190,16 +203,16 @@ function gatewayModel(messages: readonly ModelMessage[]): Model {
 
 function neonModel(modelId: typeof textModelId | typeof visionModelId): Model {
   const model = neon(modelId)
-  const vision = modelId === visionModelId
+  const responses = modelId === visionModelId
   const gateway: GatewayModel = {
     specificationVersion: model.specificationVersion,
     provider: model.provider,
     modelId: model.modelId,
     supportedUrls: model.supportedUrls,
     doGenerate: (options) =>
-      gatewayRequest(model.doGenerate(withModelDefaults(options, vision))),
+      gatewayRequest(model.doGenerate(withModelDefaults(options, responses))),
     doStream: (options) =>
-      gatewayRequest(model.doStream(withModelDefaults(options, vision))),
+      gatewayRequest(model.doStream(withModelDefaults(options, responses))),
   }
   // Lifts the gateway's older provider to the interface Anthropic's uses
   return wrapLanguageModel({ model: gateway, middleware: [] })
