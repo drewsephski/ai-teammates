@@ -9,6 +9,19 @@ import { giftDefaults } from "../lib/gift-policy"
 
 afterEach(cleanup)
 
+test("an admin can add a fourth starter bot", () => {
+  const view = render(
+    <GiftAdminForm
+      roles={[]}
+      createGift={async () => assert.fail("unexpected submit")}
+      onCreated={() => assert.fail("unexpected gift")}
+    />
+  )
+  const add = view.getByRole("button", { name: "Add a bot" })
+  for (let i = 0; i < 4; i++) fireEvent.click(add)
+  assert.ok(view.getByRole("group", { name: "Bot 4" }))
+})
+
 test("import lets the admin review and edit a gift without creating it until submit", async () => {
   const routine = {
     title: "Weekend",

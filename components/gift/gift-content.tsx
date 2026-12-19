@@ -13,7 +13,7 @@ import { ChatAvatar } from "@/components/chat-avatar"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import landing from "@/components/landing/bot/bot-landing.module.css"
 import { iosAppStoreUrl, type MobilePlatform } from "@/lib/app-download"
-import type { GiftRoutineChoice } from "@/lib/gift-policy"
+import { GIFT_MAX_BOTS, type GiftRoutineChoice } from "@/lib/gift-policy"
 import { describeSchedule } from "@/lib/routine-policy"
 import type { GiftPreview, ClaimGiftResult } from "@/services/gifts"
 import { GiftDownloads } from "./gift-downloads"
@@ -212,6 +212,10 @@ function Revealed({
             </span>
             <div>
               <strong>{months} of Krafty Pro</strong>
+              <span>
+                Connect unlimited apps and build a team of up to {GIFT_MAX_BOTS}{" "}
+                bots.
+              </span>
               <span>
                 Each month: an AI allowance
                 {gift.computerHours > 0 &&

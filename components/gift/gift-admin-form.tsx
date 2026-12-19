@@ -252,27 +252,15 @@ export function GiftAdminForm({
           <div className="space-y-3 border-t pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Starter bots (optional)</h3>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={bots.length >= GIFT_MAX_BOTS}
-                onClick={() =>
-                  setBots((current) => [
-                    ...current,
-                    {
-                      key: (current.at(-1)?.key ?? 0) + 1,
-                      roleId: "",
-                      name: "",
-                      job: "",
-                      note: "",
-                    },
-                  ])
-                }
-              >
-                <PlusIcon aria-hidden="true" /> Add a bot
-              </Button>
+              <span className="text-sm text-muted-foreground">
+                {bots.length} of {GIFT_MAX_BOTS}
+              </span>
             </div>
+            <p className="text-sm text-muted-foreground">
+              Recipients can connect unlimited apps. Their existing bots and
+              these starter bots must fit within Pro’s {GIFT_MAX_BOTS}-bot
+              limit.
+            </p>
             {bots.map((bot, index) => (
               <fieldset
                 key={bot.key}
@@ -364,6 +352,26 @@ export function GiftAdminForm({
                 />
               </fieldset>
             ))}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={bots.length >= GIFT_MAX_BOTS}
+              onClick={() =>
+                setBots((current) => [
+                  ...current,
+                  {
+                    key: (current.at(-1)?.key ?? 0) + 1,
+                    roleId: "",
+                    name: "",
+                    job: "",
+                    note: "",
+                  },
+                ])
+              }
+            >
+              <PlusIcon aria-hidden="true" /> Add a bot
+            </Button>
           </div>
           {error && (
             <p role="alert" className="text-sm text-destructive">

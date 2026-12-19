@@ -12,7 +12,12 @@ import {
   giftCreateSchema,
   type GiftCreateInput,
 } from "../db/schema"
-import { accountPlan, planLimits } from "../lib/billing-policy"
+import {
+  accountPlan,
+  allowedAppAccounts,
+  assertAppCapacity,
+  planLimits,
+} from "../lib/billing-policy"
 import { ROUTINE_LIMITS } from "../lib/routine-policy"
 import { giftMessages } from "../lib/gift-policy"
 import { giftRequestToken, giftToken, verifyGiftToken } from "../lib/gift-links"
@@ -129,6 +134,50 @@ test("one account wins a contested gift, with one prepared team visible through 
   assert.ok((await service.claimGift(owner, gift.token, options)).ok)
   assert.deepEqual(await listBots(owner), [])
   assert.equal(queue.length, 3)
+})
+
+test("a gift supports a large starter team, another bot and unrestricted app connections until revoked", async () => {
+  const userId = "large-gift"
+  await db
+    .insert(accountPlans)
+    .values({ userId, tier: "free", checkedAt: new Date() })
+  const starters = Array.from({ length: planLimits.paid.bots - 1 }, (_, i) => ({
+    ...draft.bots[0],
+    name: `Starter ${i + 1}`,
+  }))
+  const gift = await create({ bots: starters })
+  assert.ok((await service.claimGift(userId, gift.token, deps)).ok)
+
+  const { createBot, listBots } = await import("../services/bots")
+  const { assertBotAccess } = await import("../lib/teammates")
+  const result = await createBot(
+    { userId, has: () => false },
+    { requestId: "extra-bot" },
+    undefined,
+    deps.afterResponse
+  )
+  assert.ok(result.ok)
+  assert.equal((await listBots(userId)).length, planLimits.paid.bots)
+  await assertBotAccess(userId, result.bot.id)
+
+  const apps = ["gmail", "slack", "github", "notion"].map((toolkit) => ({
+    toolkit,
+  }))
+  const plan = await usage.getAccountPlan(userId)
+  assertAppCapacity(plan.tier, apps.slice(0, 3), "notion")
+  assert.deepEqual(allowedAppAccounts(plan.tier, apps), apps)
+
+  await service.revokeGift(gift.id)
+  const reverted = await usage.getAccountPlan(userId)
+  assert.throws(
+    () => assertAppCapacity(reverted.tier, apps.slice(0, 3), "notion"),
+    /free plan/
+  )
+  assert.equal(
+    allowedAppAccounts(reverted.tier, apps).length,
+    planLimits.free.apps
+  )
+  await assert.rejects(assertBotAccess(userId, result.bot.id), /free plan/)
 })
 
 test("a failed second insert leaves the card and team untouched, even on refresh", async () => {

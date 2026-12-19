@@ -14,7 +14,7 @@ import type { AccountPlan } from "@/lib/plan-cache"
 // `gifts` for the record and services/gifts.ts for the flow.
 
 export const GIFT_MAX_MONTHS = 12
-export const GIFT_MAX_BOTS = 3
+export const GIFT_MAX_BOTS = planLimits.paid.bots
 export const GIFT_MAX_AI_DOLLARS = 100
 export const GIFT_MAX_COMPUTER_HOURS = 200
 export const GIFT_MAX_LINK_DAYS = 365

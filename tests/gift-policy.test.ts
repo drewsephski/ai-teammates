@@ -105,6 +105,7 @@ describe("withGift", () => {
     assert.equal(plan.limits.ai, 25_000_000)
     assert.equal(plan.limits.sandbox, 3600)
     assert.equal(plan.limits.bots, planLimits.paid.bots)
+    assert.equal(plan.limits.apps, Infinity)
     assert.equal(plan.gift?.from, "Drew")
     assert.equal(plan.period.start?.getTime(), gift.claimedAt.getTime())
   })
@@ -200,23 +201,24 @@ describe("gift form fields", () => {
       giftFormFields.recipientEmail.parse(" Maya@Example.com "),
       "maya@example.com"
     )
-    assert.equal(
-      giftFormFields.recipientEmail.safeParse("nope").success,
-      false
-    )
+    assert.equal(giftFormFields.recipientEmail.safeParse("nope").success, false)
     const bot = { roleId: "", name: "Scout", job: "Research", note: "" }
-    assert.equal(giftFormFields.bots.safeParse([bot, bot, bot]).success, true)
-    assert.equal(
-      giftFormFields.bots.safeParse([bot, bot, bot, bot]).success,
-      false
-    )
+    const team = Array.from({ length: planLimits.paid.bots }, () => bot)
+    assert.ok(giftFormFields.bots.safeParse(team).success)
+    assert.equal(giftFormFields.bots.safeParse([...team, bot]).success, false)
   })
 
   it("adds the giver's note to a bot's instructions", () => {
     assert.equal(giftBotInstructions(null, "", "Maya"), null)
-    const text = giftBotInstructions("Be brief.", "Loves trail running.", "Maya")
+    const text = giftBotInstructions(
+      "Be brief.",
+      "Loves trail running.",
+      "Maya"
+    )
     assert.match(text ?? "", /^Be brief\.\n\nMaya received you as a gift\./)
-    assert.ok((giftBotInstructions("x".repeat(5000), "", "M") ?? "").length <= 4000)
+    assert.ok(
+      (giftBotInstructions("x".repeat(5000), "", "M") ?? "").length <= 4000
+    )
   })
 
   it("masks a locked email", () => {

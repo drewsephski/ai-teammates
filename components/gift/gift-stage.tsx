@@ -83,8 +83,9 @@ export function GiftStage({
 type Crew = { avatar: string }[]
 
 export function Characters({ bots }: { bots: Crew }) {
+  // The decorative row fits three faces. The letter lists every starter bot.
   const marks = bots.length
-    ? bots.map((bot) => parseBotAvatar(bot.avatar))
+    ? bots.slice(0, 3).map((bot) => parseBotAvatar(bot.avatar))
     : [null]
   return (
     <div className={styles.crew} aria-hidden="true">
