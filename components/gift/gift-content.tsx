@@ -17,6 +17,7 @@ import { GIFT_MAX_BOTS, type GiftRoutineChoice } from "@/lib/gift-policy"
 import { describeSchedule } from "@/lib/routine-policy"
 import type { GiftPreview, ClaimGiftResult } from "@/services/gifts"
 import { GiftDownloads } from "./gift-downloads"
+import { GiftBotExamples } from "./gift-examples"
 import { Characters, GiftLetter, focusHeading, GiftStage } from "./gift-stage"
 import styles from "./gift.module.css"
 
@@ -189,6 +190,7 @@ function Revealed({
           Then use the same account in the app.
         </p>
       </div>
+      <GiftBotExamples bots={gift.bots} />
       <section className={styles.inside} aria-labelledby="inside-title">
         <h2 id="inside-title" className={styles.label}>
           What’s inside

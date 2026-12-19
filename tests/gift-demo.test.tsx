@@ -1,5 +1,6 @@
 import "./helpers/dom"
 import "./helpers/css.mjs"
+import type { GiftPreview } from "@/services/gifts"
 import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
 import { cleanup, fireEvent, render } from "@testing-library/react"
@@ -158,10 +159,11 @@ test("unwrapping a real gift offers downloads and sends both auth links back to 
   fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
   assert.ok(view.getByText(props.preview.message))
   assert.ok(view.getByText("6 months of Krafty Pro"))
-  assert.ok(view.getByText("Ari"))
+  assert.ok(view.getByRole("region", { name: "Try a sample task" }))
+  assert.ok(view.getByText(/Find the original study/))
   assert.ok(view.getByText("Researcher"))
   assert.ok(view.getByText(/r••••@example.com/))
-  assert.equal(view.queryByRole("button"), null)
+  assert.equal(view.queryByRole("button", { name: /claim/i }), null)
   assertDownloads(view)
   assert.ok(view.getByText(/save your bots to your Krafty account/))
   const back = encodeURIComponent(`/gift/${props.token}?opened=1`)
@@ -291,6 +293,8 @@ test("a gift shows the schedule before either explicit start or paused claim", a
       />
     )
     assert.ok(view.getByText("Fishing forecast · Fri at 5:30pm"))
+    fireEvent.click(view.getByRole("button", { name: "Make a packing list" }))
+    assert.ok(view.getByText(/Pack your license/))
     assert.deepEqual(calls, [])
     fireEvent.click(
       view.getByRole("button", {
@@ -301,6 +305,102 @@ test("a gift shows the schedule before either explicit start or paused claim", a
     assert.deepEqual(calls, [
       { enabled, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
     ])
+    view.unmount()
+  }
+})
+
+test("gift samples switch between the recipient’s bots and copy only the active example", async () => {
+  const bots = [
+    { name: "Penny", job: "Draft campus content", avatar: "blob:cloud:4" },
+    {
+      name: "Max",
+      job: "Research college audiences and growth experiments",
+      avatar: "blob:blob:5",
+    },
+    {
+      name: "Lou",
+      job: "Find campus partners and draft outreach",
+      avatar: "blob:pebble:3",
+    },
+  ]
+  const written: string[] = []
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => void written.push(text) },
+  })
+  try {
+    const view = render(
+      <GiftContent
+        {...props}
+        opened
+        preview={{ ...props.preview, bots }}
+        account={{
+          email: null,
+          switchAccount: null,
+          claim: async () => assert.fail("samples cannot claim"),
+        }}
+      />
+    )
+    const click = (name: RegExp) =>
+      fireEvent.click(view.getByRole("button", { name }))
+    assert.ok(
+      view.getByRole("button", {
+        name: /Draft a post with Penny/,
+        pressed: true,
+      })
+    )
+    assert.ok(view.getByText(/Still looking for your people/))
+    click(/Make it a poll/)
+    assert.ok(view.getByText(/What’s your first stop/))
+    click(/Test an idea with Max/)
+    assert.ok(view.getByText(/Split students randomly/))
+    click(/Pick a metric/)
+    click(/Copy prompt/)
+    await view.findByRole("button", { name: "Copied" })
+    assert.deepEqual(written, [
+      "Design a one-week test to get more students to join our campus community. Pick a metric.",
+    ])
+    click(/Find partners with Lou/)
+    assert.ok(view.getByRole("button", { name: "Copy prompt" }))
+    click(/Draft an intro/)
+    assert.ok(view.getByText(/join your next hall meeting/))
+    click(/Original prompt/)
+    assert.ok(view.getByText(/orientation leaders/))
+    assert.ok(view.getByRole("button", { name: "Claim your gift" }))
+  } finally {
+    Reflect.deleteProperty(navigator, "clipboard")
+  }
+})
+
+test("large gifts keep every sample accessible even with duplicate bot names", () => {
+  const bots = Array.from({ length: 50 }, (_, index) => ({
+    ...props.preview.bots[0],
+    job: `Collect pottery pattern ${index + 1}`,
+  }))
+  const view = render(
+    <GiftContent {...props} opened preview={{ ...props.preview, bots }} />
+  )
+  const choose = view.getByRole("combobox", { name: "Choose a task" })
+  assert.equal(view.getAllByRole("option").length, 50)
+  fireEvent.change(choose, { target: { value: "49" } })
+  assert.ok(
+    view.getByText(/Ari, help me get started with “Collect pottery pattern 50”/)
+  )
+})
+
+test("gifts without bots and protected gift states show no samples", () => {
+  for (const preview of [
+    { ...props.preview, bots: [] },
+    { state: "invalid" },
+    { state: "claimed" },
+    { state: "expired" },
+    { state: "revoked" },
+  ] satisfies GiftPreview[]) {
+    const view = render(<GiftContent {...props} opened preview={preview} />)
+    assert.equal(
+      view.queryByRole("region", { name: "Try a sample task" }),
+      null
+    )
     view.unmount()
   }
 })

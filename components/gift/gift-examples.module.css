@@ -1,12 +1,43 @@
 .examples {
-  margin-top: 18px;
+  margin-top: 20px;
   text-align: left;
+}
+
+.examples h2 {
+  margin-bottom: 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.examples select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid #fff5e838;
+  background: #321420;
+  font-size: 16px;
+}
+
+.examples :is(button, select):focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
 }
 
 .jobs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
+}
+
+.jobs small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 450;
 }
 
 .examples button,
@@ -62,6 +93,9 @@
 .author {
   margin: 12px 0 4px;
   color: var(--muted);
+}
+.author > :first-child {
+  flex-shrink: 0;
 }
 
 .author strong {
