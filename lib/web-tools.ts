@@ -3,12 +3,69 @@ import { z } from "zod"
 import type { ContextDevClient } from "@/lib/context-dev"
 import type { FirecrawlClient } from "@/lib/firecrawl"
 import {
+  distinctSources,
+  requestedPageReads,
+  webPageKey,
+} from "@/lib/web-research"
+import {
   bounded,
   createTavilyClient,
   webPageSchema,
   webSearchSchema,
   type TavilyClient,
 } from "@/lib/tavily"
+
+// Keep the first occurrence in search order even when parallel reads finish
+// out of order. A second URL can redirect to an already selected page.
+async function readSources(
+  reader: FirecrawlClient,
+  sources: { url: string }[],
+  count: number,
+  abortSignal?: AbortSignal
+) {
+  async function read(url: string) {
+    abortSignal?.throwIfAborted()
+    const page = await reader.read({ url }, { abortSignal })
+    if (page.status !== "completed") return { requestedUrl: url, ...page }
+    const excerpt = bounded(page.content, 5000)
+    return {
+      requestedUrl: url,
+      ...page,
+      content: excerpt.content,
+      truncated: page.truncated || excerpt.truncated,
+    }
+  }
+
+  const pages: Awaited<ReturnType<typeof read>>[] = []
+  const destinations = new Set<string>()
+  // At most one spare candidate per requested slot, and never more than
+  // the reader's existing turn cap. Report failed reads rather than hiding them.
+  const candidates = sources.slice(0, count * 2)
+  while (pages.length < count && candidates.length) {
+    const batch = candidates.splice(0, count - pages.length)
+    const results = await Promise.all(batch.map(({ url }) => read(url)))
+    for (const result of results) {
+      if (result.status === "completed") {
+        const key = webPageKey(result.url)
+        if (destinations.has(key)) continue
+        destinations.add(key)
+      }
+      pages.push(result)
+    }
+  }
+  return {
+    pages,
+    coverage: {
+      requested: count,
+      opened: destinations.size,
+      complete: destinations.size === count,
+    },
+  }
+}
+
+type SearchResponse = Awaited<ReturnType<TavilyClient["search"]>>
+type SearchWithPages = Extract<SearchResponse, { status: "completed" }> &
+  Awaited<ReturnType<typeof readSources>>
 
 // With Firecrawl, pages are read there first: it renders JavaScript, gets
 // past more bot walls and costs the person nothing. Context.dev reads what
@@ -36,35 +93,30 @@ export function createWebTools(
             ),
         }),
       }),
-      execute: async ({ readTop, ...input }, { toolCallId, abortSignal }) => {
-        const search = await client.search(input, { toolCallId, abortSignal })
-        if (
-          search.status !== "completed" ||
-          typeof readTop !== "number" ||
-          !firecrawl
+      execute: async (
+        { readTop, ...input },
+        { toolCallId, abortSignal, messages }
+      ): Promise<SearchResponse | SearchWithPages> => {
+        const count =
+          firecrawl &&
+          requestedPageReads(
+            messages,
+            typeof readTop === "number" ? readTop : undefined
+          )
+        const maxResults = input.maxResults ?? 5
+        // Leave room for aliases without another billable search.
+        const search = await client.search(
+          count
+            ? { ...input, maxResults: Math.max(maxResults, count * 2) }
+            : input,
+          { toolCallId, abortSignal }
         )
-          return search
-        // Only prefetch via the app-funded reader with its per-turn cap.
-        // A failed page must never silently turn into a billable fallback.
-        const urls = [
-          ...new Set(search.results.map((result) => result.url)),
-        ].slice(0, readTop)
-        const pages = await Promise.all(
-          urls.map(async (url) => {
-            abortSignal?.throwIfAborted()
-            const page = await firecrawl.read({ url }, { abortSignal })
-            if (page.status !== "completed")
-              return { requestedUrl: url, ...page }
-            const excerpt = bounded(page.content, 5000)
-            return {
-              requestedUrl: url,
-              ...page,
-              content: excerpt.content,
-              truncated: page.truncated || excerpt.truncated,
-            }
-          })
-        )
-        return { ...search, pages }
+        if (search.status !== "completed" || !count || !firecrawl) return search
+        const sources = distinctSources(search.results)
+        // Only use the app-funded reader. A failure must not silently
+        // turn into a metered fallback.
+        const batch = await readSources(firecrawl, sources, count, abortSignal)
+        return { ...search, results: sources.slice(0, maxResults), ...batch }
       },
     }),
     readWebPage: tool({

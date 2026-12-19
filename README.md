@@ -242,8 +242,10 @@ Fill in the variables it asks for. `TRIGGER_SECRET_KEY` is your Trigger.dev **pr
 **2. Deploy the tasks to Trigger.dev**
 
 ```bash
-npx trigger.dev@4.7.4 deploy
+npx trigger.dev@4.7.4 deploy --profile ai-teammates
 ```
+
+Krafty's production tasks inherit the project's default execution region (US West, `us-west-2`). Leave the region unset in both chat entry points so existing sessions and new ones follow the same routing. If chat starts slow down, compare `queued_at`, `dequeued_at` and `executed_at` in Trigger's runs table. Test a region override on a throwaway session before changing the project default under **Regions**. This setting also affects scheduled tasks.
 
 **3. Give the tasks their variables**
 

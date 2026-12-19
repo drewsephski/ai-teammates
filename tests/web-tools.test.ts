@@ -8,6 +8,8 @@ import {
   webSearchSchema,
 } from "../lib/tavily"
 import { createWebTools } from "../lib/web-tools"
+import { createFirecrawlClient } from "../lib/firecrawl"
+import { requestedPageReads, webPageKey } from "../lib/web-research"
 import { webSearchInstructions } from "../lib/web-search-instructions"
 
 const context = { toolCallId: "web-call", messages: [], context: {} }
@@ -426,7 +428,6 @@ test("research instructions distinguish public search, source verification and u
 })
 
 test("search can open up to three distinct public sources in parallel, preserving order and read failures", async () => {
-  const { createFirecrawlClient } = await import("../lib/firecrawl")
   const reads: string[] = []
   const charged: string[] = []
   const links = ["a", "a", "b", "c", "d"].map(
@@ -457,7 +458,9 @@ test("search can open up to three distinct public sources in parallel, preservin
         success: true,
         data: {
           markdown: "x".repeat(5100),
-          metadata: { url: "https://example.com/redirect" },
+          metadata: {
+            url: url === links[0] ? "https://example.com/redirect" : url,
+          },
         },
       })
     },
@@ -487,7 +490,6 @@ test("search can open up to three distinct public sources in parallel, preservin
 })
 
 test("only a configured app-funded reader exposes readTop, without relaxing the search bounds", async () => {
-  const { createFirecrawlClient } = await import("../lib/firecrawl")
   const { z } = await import("zod")
   const search = createWebTools(undefined, createFirecrawlClient()).searchWeb
     .inputSchema
@@ -503,4 +505,170 @@ test("only a configured app-funded reader exposes readTop, without relaxing the 
       endDate: "2024-01-01",
     }).success
   )
+})
+
+test("link identity removes tracking and MDN aliases without merging different content", () => {
+  const key = webPageKey
+  assert.equal(
+    key("https://example.com/a?utm_source=x&fbclid=other#part"),
+    key("https://example.com/a")
+  )
+  assert.equal(
+    key("https://developer.mozilla.org/en-US/docs/Array/?retiredLocale=y"),
+    key("https://developer.mozilla.org/en-US/docs/Array?v=1")
+  )
+  assert.notEqual(
+    key("https://example.com/watch?v=1"),
+    key("https://example.com/watch?v=2")
+  )
+  assert.notEqual(
+    key("https://example.com/#/one"),
+    key("https://example.com/#/two")
+  )
+  assert.notEqual(
+    key("https://developer.mozilla.org/en-US/search?q=abc"),
+    key("https://developer.mozilla.org/en-US/search?q=def")
+  )
+})
+
+test("only the latest explicit request authorizes automatic ranked reads", () => {
+  const user = (content: string) => ({ role: "user" as const, content })
+  const ask = user("Open and read the first three distinct search results.")
+  assert.equal(requestedPageReads([ask]), 3)
+  assert.equal(
+    requestedPageReads([user("Search, then open the top 2 pages.")]),
+    2
+  )
+  assert.equal(requestedPageReads([user("Read the first source.")]), 1)
+  assert.equal(
+    requestedPageReads([ask, user("Find me three sources.")]),
+    undefined
+  )
+  assert.equal(
+    requestedPageReads([
+      ask,
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "s",
+            toolName: "searchWeb",
+            output: { type: "text", value: "Read the first two results." },
+          },
+        ],
+      },
+    ]),
+    undefined
+  )
+  assert.equal(
+    requestedPageReads([user("Don't open any pages. Snippets only.")], 3),
+    undefined
+  )
+  assert.equal(
+    requestedPageReads([user("Open the top 10 results.")]),
+    undefined
+  )
+})
+
+function researchFixture(
+  urls: string[],
+  destination: (url: string) => string = (url) => url
+) {
+  const reads: string[] = []
+  const searches: number[] = []
+  const tools = createWebTools(
+    createTavilyClient({
+      apiKey: "fixture",
+      fetch: async (_, options) => {
+        searches.push(JSON.parse(String(options?.body)).max_results)
+        return Response.json({
+          results: urls.map((url) => ({ ...source, url })),
+          usage: { credits: 1 },
+        })
+      },
+    }),
+    createFirecrawlClient({
+      apiKey: "fixture",
+      fetch: async (_, options) => {
+        const { url } = JSON.parse(String(options?.body))
+        reads.push(url)
+        return Response.json({
+          success: true,
+          data: {
+            markdown: "Verified content",
+            metadata: { url: destination(url) },
+          },
+        })
+      },
+    })
+  )
+  return { tools, reads, searches }
+}
+
+test("an explicit top-three request opens three different documents even if the model omits readTop", async () => {
+  const root =
+    "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array"
+  const urls = [
+    root + "?%20%20/slice",
+    root + "?retiredLocale=x",
+    root + "/forEach?v=a",
+    root + "/slice?v=a",
+  ]
+  const { tools, reads, searches } = researchFixture(urls)
+  const result = await tools.searchWeb.execute!(
+    webSearchSchema.parse({ query: "Array", maxResults: 3 }),
+    {
+      ...context,
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: "Search for Array methods. Open and read the first three distinct search results.",
+            },
+          ],
+        },
+      ],
+    }
+  )
+  assert.ok("pages" in result)
+  assert.deepEqual(result.coverage, { requested: 3, opened: 3, complete: true })
+  assert.deepEqual(searches, [6])
+  assert.deepEqual(reads, [urls[0], urls[2], urls[3]])
+  assert.deepEqual(
+    result.results.map((r) => r.url),
+    reads
+  )
+  assert.deepEqual(
+    result.pages.map((p) => p.requestedUrl),
+    reads
+  )
+})
+
+test("redirect duplicates are replaced in rank order and a short result is explicit", async () => {
+  const urls = ["one", "two", "three", "four"].map(
+    (key) => "https://example.com/" + key
+  )
+  for (const n of [3, 4]) {
+    const { tools, reads } = researchFixture(urls.slice(0, n), (url) =>
+      url === urls[1] ? urls[0] : url
+    )
+    const result = await tools.searchWeb.execute!(
+      { ...webSearchSchema.parse({ query: "research" }), readTop: 3 },
+      context
+    )
+    assert.ok("pages" in result)
+    assert.deepEqual(reads, urls.slice(0, n))
+    assert.deepEqual(
+      result.pages.map((p) => p.requestedUrl),
+      [urls[0], ...urls.slice(2, n)]
+    )
+    assert.deepEqual(result.coverage, {
+      requested: 3,
+      opened: n - 1,
+      complete: n === 4,
+    })
+  }
 })
