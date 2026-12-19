@@ -676,3 +676,110 @@ for (const saveFirst of [true, false]) {
     })
   })
 }
+
+test("hydration deduplicates reads across messages and keeps file order and repeated sizes", async (t) => {
+  const chatId = "batch"
+  await db.insert(schema.chats).values({ id: chatId, userId: "alice" })
+  const files = await Promise.all(
+    [1, 2, 3, 4, 5].map((n) =>
+      attachments.storeChatAttachment("alice", chatId, {
+        filename: n + ".txt",
+        mediaType: "text/plain",
+        bytes: Buffer.from("File " + n),
+      })
+    )
+  )
+  const order = [4, 1, 0, 2, 3, 1]
+  const messages = await convertToModelMessages(
+    order.map((i) => fileMessage(files[i]))
+  )
+  const read = t.mock.method(database.pool, "query")
+  const hydrate = () =>
+    attachments.hydrateChatAttachments("alice", chatId, messages)
+  const hydrated = await hydrate()
+  assert.equal(read.mock.callCount(), 2)
+  assert.deepEqual(
+    hydrated.map((m) => m.content),
+    order.map((i) => [
+      {
+        type: "text",
+        text: `Attached context: ${i + 1}.txt\nFile ${i + 1}`,
+      },
+    ])
+  )
+
+  // Simulate large files without allocating their payloads. Each pair fits
+  // the byte budget, but a third must start a new batch.
+  await db
+    .update(schema.chatAttachments)
+    .set({ size: MAX_ATTACHMENT_BYTES })
+    .where(eq(schema.chatAttachments.chatId, chatId))
+  read.mock.resetCalls()
+  assert.deepEqual(await hydrate(), hydrated)
+  assert.equal(read.mock.callCount(), 4)
+  const first = fileMessage(files[0])
+  const repeated = await convertToModelMessages([
+    { ...first, parts: Array(3).fill(first.parts[0]) },
+  ])
+  await assert.rejects(
+    attachments.hydrateChatAttachments("alice", chatId, repeated),
+    /Too many attachments/
+  )
+})
+
+test("mixed missing and foreign references cannot hide behind a valid batch", async () => {
+  const file = await upload()
+  const foreign = await attachments.storeChatAttachment("alice", "a2", {
+    filename: "other.txt",
+    mediaType: "text/plain",
+    bytes,
+  })
+  const missing = { ...file, id: "gone", url: attachmentUrl("gone") }
+  const messages = await convertToModelMessages(
+    [file, missing, foreign].map(fileMessage)
+  )
+  await assert.rejects(
+    attachments.hydrateChatAttachments("alice", "a", messages, {
+      requiredIds: [],
+    }),
+    /Attachment not found/
+  )
+  const earlier = await attachments.hydrateChatAttachments(
+    "alice",
+    "a",
+    messages.slice(0, 2),
+    { requiredIds: [] }
+  )
+  assert.match(JSON.stringify(earlier[0]), /Private project requirements/)
+  assert.match(JSON.stringify(earlier[1]), /Earlier attachment unavailable/)
+})
+
+test("cleanup checks unpinned stale drafts against the saved transcript", async () => {
+  const chatId = "stale-history"
+  await db.insert(schema.chats).values({ id: chatId, userId: "alice" })
+  const store = () =>
+    attachments.storeChatAttachment("alice", chatId, {
+      filename: "note.txt",
+      mediaType: "text/plain",
+      bytes,
+    })
+  const kept = await store()
+  const lost = await store()
+  const message = fileMessage(kept)
+  await db
+    .insert(schema.chatTranscripts)
+    .values({ chatId, entries: [{ id: message.id, final: true, message }] })
+  await db
+    .update(schema.chatAttachments)
+    .set({ createdAt: new Date(0) })
+    .where(eq(schema.chatAttachments.chatId, chatId))
+  await store()
+  assert.deepEqual(
+    (await attachments.readStoredAttachment("alice", chatId, kept.id)).bytes,
+    bytes
+  )
+  await assert.rejects(
+    attachments.readStoredAttachment("alice", chatId, lost.id),
+    /Attachment not found/
+  )
+})

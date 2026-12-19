@@ -74,18 +74,28 @@ export async function getUserSettings(userId: string) {
   return row ?? { userId, memoryEnabled: true, timezone: "UTC" }
 }
 
-// Off for the account, or a temporary chat: nothing is read or written
+// Read only the settings the worker needs. A missing settings row defaults
+// to memory on, but leaves the timezone unknown for the scheduling prompt.
+export async function chatPreferences(userId: string, chatId: string) {
+  const [row] = await db
+    .select({
+      mode: chats.memoryMode,
+      enabled: userSettings.memoryEnabled,
+      timezone: userSettings.timezone,
+    })
+    .from(chats)
+    .leftJoin(userSettings, eq(userSettings.userId, chats.userId))
+    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+  if (!row) throw new Error("Chat not found")
+  return {
+    memoryOn: row.mode !== "off" && row.enabled !== false,
+    timezone: row.timezone || null,
+  }
+}
+
 export async function isMemoryOn(userId: string, chatId?: string) {
-  const [settings, chat] = await Promise.all([
-    getUserSettings(userId),
-    chatId
-      ? db.query.chats.findFirst({
-          where: eq(chats.id, chatId),
-          columns: { memoryMode: true },
-        })
-      : undefined,
-  ])
-  return settings.memoryEnabled && chat?.memoryMode !== "off"
+  if (chatId) return (await chatPreferences(userId, chatId)).memoryOn
+  return (await getUserSettings(userId)).memoryEnabled
 }
 
 // Currently valid memories this teammate may see: shared ones and its own

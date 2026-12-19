@@ -12,7 +12,7 @@ import { useTriggerChatTransport } from "@trigger.dev/sdk/chat/react"
 import { isToolUIPart } from "ai"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { ArrowUpIcon, SquareIcon, UsersRoundIcon } from "lucide-react"
+import { ArrowUpIcon, SquareIcon } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 
 import {
@@ -41,10 +41,10 @@ import {
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation"
 import {
-  Message,
-  MessageContent,
-  MessageResponse,
-} from "@/components/ai-elements/message"
+  ChatMessageRow,
+  type ChatBot,
+  type RenderPrompt,
+} from "@/components/chat-message-row"
 import {
   PromptInputProvider,
   PromptInputFooter,
@@ -57,14 +57,10 @@ import {
   PromptInputSubmit,
   PromptInputTools,
 } from "@/components/ai-elements/prompt-input"
-import { ToolCall } from "@/components/chat-tool-call"
 import { ChatQuestion } from "@/components/chat-question"
 import { ChatSecretRequest } from "@/components/chat-secret-request"
 import { useOptionalDesktopPanel } from "@/components/desktop-panel"
 import { ChatFollowUps } from "@/components/chat-follow-ups"
-import { ChatMessageActions } from "@/components/chat-message-actions"
-import { turnUsageNote } from "@/lib/turn-spend"
-import { sectionText } from "@/lib/chat-export"
 import { latestFollowUps } from "@/lib/chat-follow-ups"
 import { Button } from "@/components/ui/button"
 import { botSetupMessageId } from "@/lib/bot-setup-tools"
@@ -73,8 +69,6 @@ import { BotMark } from "@/components/landing/bot/bot-mark"
 import { Spiral } from "@/components/ui/spiral"
 import { isChatThinking } from "@/lib/chat-thinking"
 import { seenMessageIds } from "@/lib/chat-receipts"
-import { Badge } from "@/components/ui/badge"
-import type { Bot } from "@/db/schema"
 import { USAGE_LIMIT_ERROR } from "@/lib/billing"
 import { MODEL_UNAVAILABLE_ERROR } from "@/lib/chat-turn"
 import {
@@ -93,10 +87,19 @@ import { navigationChatTransport } from "@/lib/chat-transport"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
 import type { chatAgent } from "@/trigger/chat"
 
-type ChatBot = Pick<Bot, "id" | "name" | "avatar">
+const noMembers: ChatBot[] = []
+const noMentions: MentionBot[] = []
 
 // The transport's default, kept for streaming replies
 const TRIGGER_API_URL = "https://api.trigger.dev"
+
+function notifyMissingCursor() {
+  toast.add({
+    type: "info",
+    title: "Your bot is confirming the result",
+    description: "Refresh the page to see its reply.",
+  })
+}
 
 function ChatLoading() {
   return (
@@ -125,7 +128,7 @@ function Chat({
   setup = false,
   botId,
   directBot,
-  mentionBots = [],
+  mentionBots = noMentions,
   notice,
 }: {
   chatId: string
@@ -225,13 +228,13 @@ function Chat({
 function ChatMessages({
   chatId,
   name,
-  bots = [],
+  bots = noMembers,
   initialMessages,
   transport,
   setup,
   botId: directBotId,
   directBot,
-  mentionBots = [],
+  mentionBots = noMentions,
   notice,
   completedInputSeq,
 }: {
@@ -251,9 +254,13 @@ function ChatMessages({
   const { checkPlan, showUsageLimit } = usePaywall()
   const publishActivity = usePublishChatActivity()
   const [completion, setCompletion] = useState<ChatActivity>()
-  const identities = directBot
-    ? [directBot, ...bots, ...mentionBots]
-    : [...bots, ...mentionBots]
+  const identities = useMemo(
+    () =>
+      directBot
+        ? [directBot, ...bots, ...mentionBots]
+        : [...bots, ...mentionBots],
+    [directBot, bots, mentionBots]
+  )
   const fallbackBotId = directBotId ?? bots[0]?.id
   const chatTransport = useMemo(
     () => navigationChatTransport(transport),
@@ -424,12 +431,7 @@ function ChatMessages({
     resumeStream,
     busy,
     completedInputSeq,
-    onMissingCursor: () =>
-      toast.add({
-        type: "info",
-        title: "Your bot is confirming the result",
-        description: "Refresh the page to see its reply.",
-      }),
+    onMissingCursor: notifyMissingCursor,
   })
   useComputerResumeConfirmation(chatId, confirmApproval)
   const followUps =
@@ -556,6 +558,96 @@ function ChatMessages({
     sendMessage({ text: message.text, metadata }, { metadata })
   }
 
+  const renderPrompt: RenderPrompt = (part, message, author) => {
+    if (part.type === "tool-askUser") {
+      if (
+        part.state !== "output-available" ||
+        pendingQuestion?.type !== "tool-askUser" ||
+        pendingQuestion.toolCallId !== part.toolCallId
+      )
+        return null
+      return (
+        <ChatQuestion
+          key={part.toolCallId}
+          part={part}
+          active
+          busy={busy}
+          onOpenComputer={
+            desktop ? () => desktop.openForLogin(part.toolCallId) : undefined
+          }
+          chatId={chatId}
+          botName={author?.name}
+          assistantCount={
+            messages.filter((message) => message.role === "assistant").length
+          }
+          onResume={(inputSeq) => {
+            setSettledQuestions((ids) => [...ids, part.toolCallId])
+            resumeAfterWake({
+              inputSeq,
+              chatId,
+              transport,
+              resume: () => void resumeStream(),
+              // Without the input seq a resume could replay the
+              // previous turn's end, so ask for a refresh
+              fallback: () =>
+                toast.add({
+                  type: "success",
+                  title: "App connected",
+                  description: "Refresh the page to see your bot's reply.",
+                }),
+            })
+          }}
+          botId={message.metadata?.botId ?? directBotId ?? selectedBot?.id}
+          onAnswer={(answer) => {
+            if (part.output.computerLogin)
+              return answerComputerQuestion(part.toolCallId, answer)
+            return answerQuestion(part.toolCallId, answer)
+          }}
+          onDismiss={() =>
+            answerQuestion(
+              part.toolCallId,
+              "I'd prefer to explain in the chat instead of choosing an option."
+            )
+          }
+        />
+      )
+    }
+    if (part.type === "tool-requestSecret") {
+      if (
+        pendingSecret?.type !== "tool-requestSecret" ||
+        pendingSecret.toolCallId !== part.toolCallId
+      )
+        return null
+      return (
+        <ChatSecretRequest
+          key={part.toolCallId}
+          part={part}
+          active
+          busy={busy}
+          chatId={chatId}
+          botId={message.metadata?.botId ?? directBotId ?? selectedBot?.id}
+          onResume={(inputSeq) => {
+            setSettledQuestions((ids) => [...ids, part.toolCallId])
+            resumeAfterWake({
+              inputSeq,
+              chatId,
+              transport,
+              resume: () => void resumeStream(),
+              fallback: () =>
+                toast.add({
+                  type: "info",
+                  title: "Your bot is continuing",
+                  description: "Refresh the page to see its reply.",
+                }),
+            })
+          }}
+          onAnswer={(answer) => answerQuestion(part.toolCallId, answer)}
+          onDismiss={() => answerQuestion(part.toolCallId, "Not now")}
+        />
+      )
+    }
+  }
+
   return (
     <div data-slot="chat" className="flex min-h-0 flex-1 flex-col">
       <Conversation>
@@ -578,298 +670,28 @@ function ChatMessages({
               </div>
             </ConversationEmptyState>
           )}
-          {visibleMessages.flatMap((message) => {
-            // The bot a group chat's message was sent to
-            const addressee =
-              message.role === "user"
-                ? bots.find((bot) => bot.id === message.metadata?.botId)
-                : undefined
-
-            return chatAuthorSections(message, fallbackBotId).map(
-              ({ botId: authorId, parts }, i) => {
-                const contribution = parts.some(
-                  (part) =>
-                    part.type === "tool-consultTeammate" &&
-                    part.state === "output-available"
-                )
-                const author =
-                  message.role === "assistant"
-                    ? identities.find((bot) => bot.id === authorId)
-                    : undefined
-                const current =
-                  activity.messageId === message.id &&
-                  activity.sectionIndex === i &&
-                  activity.botId === author?.id
-                const renderedParts = parts.map((part, j) => {
-                  if (part.type === "text") {
-                    if (!part.text.trim()) return null
-                    return (
-                      <MessageResponse
-                        key={`${message.id}-${i}-${j}`}
-                        // Flows the first paragraph inline, right after the tag
-                        className={cn(
-                          message.role === "assistant" &&
-                            "rounded-xl bg-muted/30 px-3 py-2",
-                          addressee && j === 0
-                            ? "inline [&>p:first-child]:inline"
-                            : message.role === "assistant" && j > 0
-                              ? "mt-2"
-                              : undefined
-                        )}
-                      >
-                        {message.role === "user"
-                          ? (message.metadata?.displayPrompt ?? part.text)
-                          : part.text}
-                      </MessageResponse>
-                    )
-                  }
-                  if (part.type === "tool-askUser") {
-                    if (
-                      part.state !== "output-available" ||
-                      pendingQuestion?.type !== "tool-askUser" ||
-                      pendingQuestion.toolCallId !== part.toolCallId
-                    )
-                      return null
-                    return (
-                      <ChatQuestion
-                        key={part.toolCallId}
-                        part={part}
-                        active={
-                          pendingQuestion?.type === "tool-askUser" &&
-                          pendingQuestion.toolCallId === part.toolCallId
-                        }
-                        busy={busy}
-                        onOpenComputer={
-                          desktop
-                            ? () => desktop.openForLogin(part.toolCallId)
-                            : undefined
-                        }
-                        chatId={chatId}
-                        botName={author?.name}
-                        assistantCount={
-                          messages.filter(
-                            (message) => message.role === "assistant"
-                          ).length
-                        }
-                        onResume={(inputSeq) => {
-                          setSettledQuestions((ids) => [
-                            ...ids,
-                            part.toolCallId,
-                          ])
-                          resumeAfterWake({
-                            inputSeq,
-                            chatId,
-                            transport,
-                            resume: () => void resumeStream(),
-                            // Without the input seq a resume could replay the
-                            // previous turn's end, so ask for a refresh
-                            fallback: () =>
-                              toast.add({
-                                type: "success",
-                                title: "App connected",
-                                description:
-                                  "Refresh the page to see your bot's reply.",
-                              }),
-                          })
-                        }}
-                        botId={
-                          message.metadata?.botId ??
-                          directBotId ??
-                          selectedBot?.id
-                        }
-                        onAnswer={(answer) => {
-                          if (part.output.computerLogin)
-                            return answerComputerQuestion(
-                              part.toolCallId,
-                              answer
-                            )
-                          return answerQuestion(part.toolCallId, answer)
-                        }}
-                        onDismiss={() =>
-                          answerQuestion(
-                            part.toolCallId,
-                            "I'd prefer to explain in the chat instead of choosing an option."
-                          )
-                        }
-                      />
-                    )
-                  }
-                  if (part.type === "tool-requestSecret") {
-                    if (
-                      pendingSecret?.type !== "tool-requestSecret" ||
-                      pendingSecret.toolCallId !== part.toolCallId
-                    )
-                      return null
-                    return (
-                      <ChatSecretRequest
-                        key={part.toolCallId}
-                        part={part}
-                        active
-                        busy={busy}
-                        chatId={chatId}
-                        botId={
-                          message.metadata?.botId ??
-                          directBotId ??
-                          selectedBot?.id
-                        }
-                        onResume={(inputSeq) => {
-                          setSettledQuestions((ids) => [
-                            ...ids,
-                            part.toolCallId,
-                          ])
-                          resumeAfterWake({
-                            inputSeq,
-                            chatId,
-                            transport,
-                            resume: () => void resumeStream(),
-                            fallback: () =>
-                              toast.add({
-                                type: "info",
-                                title: "Your bot is continuing",
-                                description:
-                                  "Refresh the page to see its reply.",
-                              }),
-                          })
-                        }}
-                        onAnswer={(answer) =>
-                          answerQuestion(part.toolCallId, answer)
-                        }
-                        onDismiss={() =>
-                          answerQuestion(part.toolCallId, "Not now")
-                        }
-                      />
-                    )
-                  }
-                  if (part.type !== "dynamic-tool" && isToolUIPart(part)) {
-                    return (
-                      <ToolCall
-                        key={part.toolCallId}
-                        part={part}
-                        onResume={confirmApproval}
-                      />
-                    )
-                  }
-                  return null
-                })
-
-                const usagePart = parts.findLast(
-                  (part) => part.type === "data-turnUsage"
-                )
-                const usage =
-                  usagePart?.type === "data-turnUsage"
-                    ? usagePart.data
-                    : undefined
-                const usageNote = usage && turnUsageNote(usage)
-                if (!renderedParts.some(Boolean) && !usageNote) return null
-                // A reply still streaming in isn't ready to copy
-                const copyText =
-                  message.role === "assistant" &&
-                  !(busy && message.id === visibleMessages.at(-1)?.id)
-                    ? sectionText(parts)
-                    : ""
-
-                return (
-                  <Message
-                    from={message.role}
-                    key={`${message.id}-${i}`}
-                    className={
-                      author || contribution
-                        ? "flex-row items-start"
-                        : undefined
-                    }
-                  >
-                    {author && (
-                      <ChatAvatar
-                        seed={author.avatar}
-                        identity={author.id}
-                        state={current ? activity.state : "idle"}
-                        className="mt-1 size-6"
-                      />
-                    )}
-                    {!author && contribution && (
-                      <UsersRoundIcon
-                        aria-hidden="true"
-                        className="mt-1 size-6 shrink-0 text-muted-foreground"
-                      />
-                    )}
-                    <MessageContent
-                      className={
-                        message.role === "assistant"
-                          ? "w-full gap-2"
-                          : undefined
-                      }
-                    >
-                      {author && !contribution && (
-                        <span className="sr-only">{author.name}</span>
-                      )}
-                      {message.role === "user" &&
-                      message.metadata?.mentions?.length ? (
-                        <div className="flex flex-wrap gap-1">
-                          {[
-                            ...new Set(
-                              message.metadata.mentions.map(
-                                (mention) => mention.botId
-                              )
-                            ),
-                          ].map((id) => {
-                            const tagged = mentionBots.find(
-                              (bot) => bot.id === id
-                            )
-                            return (
-                              <Badge
-                                key={id}
-                                variant="outline"
-                                className="max-w-48"
-                              >
-                                <span className="truncate">
-                                  @{tagged?.name ?? "Deleted teammate"}
-                                </span>
-                              </Badge>
-                            )
-                          })}
-                        </div>
-                      ) : null}
-                      {addressee ? (
-                        // One block, so the tag and the text share a line and the text wraps under it
-                        <div>
-                          <Badge
-                            variant="outline"
-                            className="mr-1.5 max-w-40 pl-1 align-top"
-                          >
-                            <ChatAvatar
-                              seed={addressee.avatar}
-                              className="size-3.5"
-                            />
-                            <span className="truncate">{addressee.name}</span>
-                          </Badge>
-                          {renderedParts}
-                        </div>
-                      ) : (
-                        renderedParts
-                      )}
-                      {usageNote && (
-                        <p
-                          data-slot="chat-turn-note"
-                          className="text-xs text-muted-foreground"
-                        >
-                          {usageNote}
-                        </p>
-                      )}
-                      <ChatMessageActions text={copyText} usage={usage} />
-                    </MessageContent>
-                    {message.role === "user" && seen.has(message.id) && (
-                      <span
-                        className="pr-1 text-right text-[11px] leading-none text-muted-foreground"
-                        aria-live="polite"
-                      >
-                        Seen
-                      </span>
-                    )}
-                  </Message>
-                )
+          {visibleMessages.map((message, index) => (
+            <ChatMessageRow
+              key={message.id}
+              message={message}
+              bots={bots}
+              identities={identities}
+              mentionBots={mentionBots}
+              fallbackBotId={fallbackBotId}
+              activity={
+                activity.messageId === message.id ? activity : undefined
               }
-            )
-          })}
+              streaming={busy && index === visibleMessages.length - 1}
+              seen={seen.has(message.id)}
+              confirmApproval={confirmApproval}
+              renderPrompt={
+                (pendingQuestion && message.parts.includes(pendingQuestion)) ||
+                (pendingSecret && message.parts.includes(pendingSecret))
+                  ? renderPrompt
+                  : undefined
+              }
+            />
+          ))}
           {activity.state !== "idle" && activity.state !== "error" && (
             // The live response owns its avatar once it has visible content.
             <div

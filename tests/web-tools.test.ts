@@ -424,3 +424,83 @@ test("research instructions distinguish public search, source verification and u
   assert.match(instructions, /readWebPage directly/)
   assert.match(webSearchInstructions(false), /Do not claim to have searched/)
 })
+
+test("search can open up to three distinct public sources in parallel, preserving order and read failures", async () => {
+  const { createFirecrawlClient } = await import("../lib/firecrawl")
+  const reads: string[] = []
+  const charged: string[] = []
+  const links = ["a", "a", "b", "c", "d"].map(
+    (letter) => "https://example.com/" + letter
+  )
+  const client = createTavilyClient({
+    apiKey: "fixture",
+    onUsage: async (_, id) => {
+      charged.push(id)
+    },
+    fetch: async (url) => {
+      assert.match(String(url), /search$/)
+      return Response.json({
+        results: links.map((url) => ({ ...source, url })),
+        usage: { credits: 1 },
+      })
+    },
+  })
+  const firecrawl = createFirecrawlClient({
+    apiKey: "fixture",
+    fetch: async (_, options) => {
+      const { url } = JSON.parse(String(options?.body))
+      reads.push(url)
+      if (url === links[2]) return Response.json({}, { status: 404 })
+      await Promise.resolve()
+      assert.equal(reads.length, 3)
+      return Response.json({
+        success: true,
+        data: {
+          markdown: "x".repeat(5100),
+          metadata: { url: "https://example.com/redirect" },
+        },
+      })
+    },
+  })
+  const tools = createWebTools(client, firecrawl)
+  const input = webSearchSchema.parse({ query: "public research" })
+  const output = await tools.searchWeb.execute!(
+    { ...input, readTop: 3 },
+    context
+  )
+  assert.ok("pages" in output)
+  assert.deepEqual(reads, [links[0], links[2], links[3]])
+  assert.deepEqual(charged, [context.toolCallId])
+  assert.deepEqual(
+    output.pages.map((p) => p.requestedUrl),
+    reads
+  )
+  assert.deepEqual(
+    output.pages.map((p) => p.status),
+    ["completed", "failed", "completed"]
+  )
+  const first = output.pages[0]
+  assert.ok(first.status === "completed")
+  assert.equal(first.truncated, true)
+  assert.equal(first.content.length, 5000)
+  assert.equal(first.url, "https://example.com/redirect")
+})
+
+test("only a configured app-funded reader exposes readTop, without relaxing the search bounds", async () => {
+  const { createFirecrawlClient } = await import("../lib/firecrawl")
+  const { z } = await import("zod")
+  const search = createWebTools(undefined, createFirecrawlClient()).searchWeb
+    .inputSchema
+  const ordinary = createWebTools().searchWeb.inputSchema
+  assert.ok(search instanceof z.ZodObject && ordinary instanceof z.ZodObject)
+  assert.ok(!("readTop" in ordinary.shape))
+  assert.ok(!search.safeParse({ query: "abc", readTop: 4 }).success)
+  assert.ok(
+    !search.safeParse({
+      query: "abc",
+      readTop: 1,
+      startDate: "2025-01-01",
+      endDate: "2024-01-01",
+    }).success
+  )
+})

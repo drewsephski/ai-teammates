@@ -154,8 +154,10 @@ export function createChatTranscriptStorage(
           .onConflictDoUpdate({
             target: chatTranscripts.chatId,
             set: {
-              entries: values.entries,
-              state: values.state,
+              // Reuse the insert payload instead of sending the entire
+              // transcript to Postgres twice on every save.
+              entries: sql`excluded.entries`,
+              state: sql`excluded.state`,
               // A save without cursors keeps the last ones
               cursors: sql`coalesce(excluded.cursors, ${chatTranscripts.cursors})`,
               updatedAt: sql`now()`,

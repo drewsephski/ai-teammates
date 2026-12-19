@@ -221,7 +221,30 @@ test("the reply shows its net spend and says why it stopped", () => {
 })
 
 // The stop condition trigger/chat.ts uses, on the AI SDK's real step shape
-test("a model stuck taking the same step stops at the loop limit", async () => {
+async function checkLoopStop(toolName: "check" | "executeAppTool") {
+  const check = tool({
+    inputSchema: z.object({ url: z.string() }),
+    execute: async () => "pending",
+  })
+  const executeAppTool = tool({
+    inputSchema: z.object({
+      slug: z.literal("OUTLOOK_QUERY_EMAILS"),
+      arguments: z.object({}),
+    }),
+    execute: async (_, { toolCallId }) =>
+      JSON.stringify({
+        status: "succeeded",
+        resultType: "completed",
+        accountId: "one",
+        logId: toolCallId,
+        data: { value: [{ id: "same" }] },
+      }),
+  })
+  const input =
+    toolName === "check"
+      ? { url: "https://example.com" }
+      : { slug: "OUTLOOK_QUERY_EMAILS", arguments: {} }
+
   const usage = {
     inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
     outputTokens: { total: 1, text: 1, reasoning: 0 },
@@ -234,8 +257,8 @@ test("a model stuck taking the same step stops at the loop limit", async () => {
           {
             type: "tool-call",
             toolCallId: `call_${++calls}`,
-            toolName: "check",
-            input: JSON.stringify({ url: "https://example.com" }),
+            toolName,
+            input: JSON.stringify(input),
           },
           {
             type: "finish",
@@ -250,12 +273,7 @@ test("a model stuck taking the same step stops at the loop limit", async () => {
   const result = streamText({
     model,
     prompt: "Wait for the deploy",
-    tools: {
-      check: tool({
-        inputSchema: z.object({ url: z.string() }),
-        execute: async () => "pending",
-      }),
-    },
+    tools: { check, executeAppTool },
     stopWhen: [
       ({ steps }) => steps.length >= 50,
       ({ steps }) => {
@@ -267,7 +285,13 @@ test("a model stuck taking the same step stops at the loop limit", async () => {
   await result.consumeStream()
   assert.equal((await result.steps).length, LOOP_STEP_LIMIT)
   assert.equal(repeated, LOOP_STEP_LIMIT)
-})
+}
+
+test("a model stuck taking the same step stops at the loop limit", () =>
+  checkLoopStop("check"))
+
+test("repeating an Outlook read stops even with a new log ID on every result", () =>
+  checkLoopStop("executeAppTool"))
 
 test("a bot's spend limit is optional, nullable, and one of the listed limits", async () => {
   const { botInsertSchema } = await import("../db/schema")
@@ -288,4 +312,60 @@ test("a bot's spend limit is optional, nullable, and one of the listed limits", 
     wrong.error?.issues[0]?.message,
     "Pick one of the listed limits."
   )
+})
+
+test("mail reads compare data and cursors, retaining diagnostics in the transcript", () => {
+  const read = (
+    logId: string,
+    changes: Record<string, unknown> = {},
+    slug = "OUTLOOK_QUERY_EMAILS",
+    args: Record<string, unknown> = {}
+  ) => {
+    const input = { slug, arguments: args }
+    const output = JSON.stringify({
+      status: "succeeded",
+      resultType: "completed",
+      accountId: "one",
+      logId,
+      data: { value: [{ id: "1", logId: "nested" }] },
+      ...changes,
+    })
+    return {
+      content: [
+        call(input, "executeAppTool"),
+        { ...result(output, "executeAppTool"), input },
+      ],
+    }
+  }
+  const first = read("provider-1")
+  const original = structuredClone(first)
+  assert.equal(repeatedSteps([first, read("provider-2")]), 2)
+  assert.deepEqual(first, original)
+  for (const changes of [
+    { accountId: "two" },
+    { data: { value: [{ id: "1", logId: "new" }] } },
+    { data: { value: [{ id: "2", logId: "nested" }] } },
+    {
+      data: { value: [{ id: "1", logId: "nested" }], next_page_token: "more" },
+    },
+  ])
+    assert.equal(repeatedSteps([first, read("provider-2", changes)]), 1)
+  for (const changes of [
+    { truncated: true },
+    { status: "unknown" },
+    { status: "failed" },
+    { error: "failed" },
+  ])
+    assert.equal(repeatedSteps([read("1", changes), read("2", changes)]), 1)
+  assert.equal(
+    repeatedSteps([
+      read("1", {}, "OUTLOOK_SEND_EMAIL"),
+      read("2", {}, "OUTLOOK_SEND_EMAIL"),
+    ]),
+    1
+  )
+  const pages = Array.from({ length: 64 }, (_, i) =>
+    read(String(i), {}, "GMAIL_FETCH_EMAILS", { page_token: String(i) })
+  )
+  assert.equal(repeatedSteps(pages), 1)
 })

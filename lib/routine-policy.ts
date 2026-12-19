@@ -565,12 +565,21 @@ export function planDueRun(
   dueAt: Date,
   now: Date
 ) {
-  let next = nextRunAt(routine.schedule, routine.timezone, dueAt)
-  while (next && next <= now)
-    next = nextRunAt(routine.schedule, routine.timezone, next)
+  const { schedule, timezone } = routine
+  const elapsed = now.getTime() - dueAt.getTime()
+  // Jump over missed slots while the cron holds the row lock. Intervals
+  // keep their original phase. Calendar schedules use the local clock.
+  let next: Date | null
+  if (schedule.kind === "interval") {
+    const period = schedule.hours * 3_600_000
+    const skipped = Math.max(0, Math.floor(elapsed / period))
+    next = new Date(dueAt.getTime() + (skipped + 1) * period)
+  } else {
+    next = nextRunAt(schedule, timezone, now > dueAt ? now : dueAt)
+  }
   return {
     action:
-      now.getTime() - dueAt.getTime() <= missedRunGraceMs(routine.schedule)
+      elapsed <= missedRunGraceMs(schedule)
         ? ("run" as const)
         : ("missed" as const),
     next,

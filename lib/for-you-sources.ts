@@ -6,6 +6,7 @@ import { reportModelStreamError } from "@/lib/model"
 
 import {
   createAppTools,
+  executeAppSchema,
   type AppAccount,
   type ConnectorRuntime,
 } from "@/lib/connector-tools"
@@ -272,7 +273,7 @@ export async function exploreOtherSources({
     executeAppTool: tool({
       description:
         "Run one read-only tool found with searchAppTools. Use small page sizes.",
-      inputSchema: base.executeAppTool.inputSchema,
+      inputSchema: executeAppSchema.omit({ scan: true }),
       execute: async (input, options) => {
         const raw = JSON.parse(
           (await base.executeAppTool.execute!(input, options)) as string

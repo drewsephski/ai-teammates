@@ -36,7 +36,7 @@ import {
   takeScreenshot,
   type ChatUIMessage,
 } from "@/lib/sandbox-tools"
-import { isMemoryOn, loadMemoryContext, touchMemories } from "@/lib/memory"
+import { chatPreferences, loadMemoryContext, touchMemories } from "@/lib/memory"
 import { createMemoryTools } from "@/lib/memory-tools"
 import { getUsage, holdUsage, recordUsage, type Usage } from "@/lib/usage"
 import { createTeammateConsultation } from "@/lib/teammate-consultation"
@@ -462,7 +462,13 @@ export const chatAgent = chat
         bot,
       } = await getChatBots(chatId, clientData?.botId)
 
-      const plan = await getUsage(userId)
+      // These reads only depend on the bound chat and its selected member.
+      const [plan, fantasy, session, { memoryOn }] = await Promise.all([
+        getUsage(userId),
+        readFantasySettings(userId, bot.id),
+        sessions.retrieve(chatId),
+        chatPreferences(userId, chatId),
+      ])
 
       // Whoever holds the turn; a handoff moves it, and the sandbox tools with it
       let current = bot
@@ -655,7 +661,7 @@ export const chatAgent = chat
       })
       // Fantasy Coach saves the team the browser is on; other bots have no
       // lineup settings and no such tool
-      const fantasyTools = (await readFantasySettings(userId, bot.id))
+      const fantasyTools = fantasy
         ? createFantasyFootballTools({
             readPageUrl: async () => {
               const computer = await getComputerId()
@@ -685,7 +691,7 @@ export const chatAgent = chat
         },
         anthropic: () => turnModelUsage.anthropic,
       })
-      const sourceConfig = (await sessions.retrieve(chatId)).metadata?.forYou
+      const sourceConfig = session.metadata?.forYou
       const source =
         sourceConfig === undefined
           ? undefined
@@ -710,6 +716,14 @@ export const chatAgent = chat
               accountBindings: { [source.toolkit]: source.accountId },
             }),
             timeZone: () => savedTimeZone(userId),
+            canScan: () =>
+              Date.now() - turnModelUsage.startedAt < TURN_TIME_LIMIT_MS &&
+              !turnModelUsage.stopForApproval &&
+              !turnModelUsage.spendCapReached &&
+              !taskBudgetReached(
+                turnModelUsage.budget,
+                turnModelUsage.priorSpend + turnSpend()
+              ),
             approvals: {
               ...approvalGate,
               request: async (call) => {
@@ -831,7 +845,7 @@ export const chatAgent = chat
         }
       )
       // Every plan; none at all when memory is off or the chat is temporary
-      const memoryTools = (await isMemoryOn(userId, chatId))
+      const memoryTools = memoryOn
         ? createMemoryTools({
             userId,
             chatId,
@@ -1328,19 +1342,32 @@ export const chatAgent = chat
       const routineContext = previousReportInstructions(
         routineRun?.previousReport
       )
-      await assertBotAccess(row.userId, bot.id)
+      const [, chatgptSelected] = await Promise.all([
+        assertBotAccess(row.userId, bot.id),
+        isChatGPTSelected(row.userId),
+      ])
       if (usage.tier === "free" && group)
         throw new Error("Group chats require a paid plan.")
-      const chatgptSelected = await isChatGPTSelected(row.userId)
       if (!canUseAI(usage.remaining.ai, chatgptSelected))
         throw new Error(USAGE_LIMIT_ERROR)
       turnModelUsage.chatgpt = chatgptSelected
-      turnModelUsage.anthropic = await anthropicAllowed(row.userId)
-      // Resolve from the authoritative connection, never browser clientData.
-      // Every tool step revalidates/refreshes this user's credential.
-      const subscriptionModel = chatgptSelected
-        ? await chatGPTModelForUser(row.userId)
-        : null
+      // Re-read preferences for this turn, even if tools were built at preload.
+      // No model or memory work starts before the access and allowance checks.
+      const [
+        anthropic,
+        subscriptionModel,
+        { memoryOn, timezone: zone },
+        ownerEmails,
+        fantasy,
+      ] = await Promise.all([
+        anthropicAllowed(row.userId),
+        // Every tool step revalidates this user's credential.
+        chatgptSelected ? chatGPTModelForUser(row.userId) : null,
+        chatPreferences(row.userId, chatId),
+        "executeAppTool" in tools ? ownerEmailAddresses(row.userId) : [],
+        readFantasySettings(row.userId, bot.id),
+      ])
+      turnModelUsage.anthropic = anthropic
       turnModelUsage.followUps = {
         signal,
         anthropic: turnModelUsage.anthropic,
@@ -1348,7 +1375,6 @@ export const chatAgent = chat
 
       // The <memory> block, per answering bot: a handoff brings in that bot's
       // own procedures. Undefined means memory is off for this chat.
-      const memoryOn = await isMemoryOn(row.userId, chatId)
       const memoryBlocks = new Map<string, Promise<string>>()
       const memoryFor = (botId: string) => {
         if (!memoryOn) return Promise.resolve(undefined)
@@ -1379,17 +1405,11 @@ export const chatAgent = chat
       }
       const memory = await memoryFor(bot.id)
       // Schedules are worked out in the owner's clock, never the UTC date
-      const zone = await savedTimeZone(row.userId)
-      // Where mail to the owner may go without approval (createApprovalGate)
-      const ownerEmails =
-        "executeAppTool" in tools ? await ownerEmailAddresses(row.userId) : []
       const clock = routineClock(zone ?? "UTC", new Date(), {
         assumed: !zone,
       })
 
-      const fantasyContext = fantasySettingsInstructions(
-        await readFantasySettings(row.userId, bot.id)
-      )
+      const fantasyContext = fantasySettingsInstructions(fantasy)
       function respond(usage: Usage) {
         // Keep the conversation/session, but release this worker after the turn.
         // The next message boots the current deployment instead of waking an

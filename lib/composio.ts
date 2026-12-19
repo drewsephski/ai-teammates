@@ -274,11 +274,13 @@ export function createApprovalGate(context: {
 }): ApprovalGate {
   let ownerEmails = 0
   return {
-    required: async (tool, accountId) => {
+    required: async (tool, accountId, scanning) => {
       const tags = await appToolTags(tool.slug)
       return (
         appToolRisk(tool.slug, tags) === "write" &&
-        !(await hasApprovalRule(context.botId(), tool.slug, accountId, tags))
+        // A standing write approval never authorizes automatic pagination.
+        (scanning ||
+          !(await hasApprovalRule(context.botId(), tool.slug, accountId, tags)))
       )
     },
     request: async (call) => {
@@ -377,6 +379,7 @@ export function createConnectorTools(
     readOnly?: boolean
     accountBindings?: Record<string, string>
     approvals?: ApprovalGate
+    canScan?: () => boolean
     // The owner's saved timezone, for the date a tracker review judges by
     timeZone?: () => Promise<string | null | undefined>
   } = {}
@@ -400,7 +403,7 @@ export function createConnectorTools(
       }
     ),
     options.approvals,
-    { timeZone: options.timeZone }
+    { timeZone: options.timeZone, canScan: options.canScan }
   )
 }
 

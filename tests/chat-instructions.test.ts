@@ -540,3 +540,12 @@ test("preset workflows ask for API keys only with the key card", async () => {
     /Never ask for passwords, tokens, or verification codes in chat/
   )
 })
+
+test("the agent uses bounded reads and reports partial coverage only when tools are available", () => {
+  const enabled = buildChatInstructions(bot, undefined, true, false, true)
+  assert.match(enabled, /scan: "count"/)
+  assert.match(enabled, /data.complete is true/)
+  assert.match(enabled, /searchWeb offers readTop/)
+  const disabled = buildChatInstructions(bot, undefined, false, false, false)
+  assert.doesNotMatch(disabled, /scan: "count"|readTop/)
+})

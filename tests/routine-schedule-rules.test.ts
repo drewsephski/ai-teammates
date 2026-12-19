@@ -421,3 +421,40 @@ test("after downtime the next run is the first one in the future, counted from w
     null
   )
 })
+
+test("skipping missed slots matches repeated scheduling across DST, exact boundaries and finite series", () => {
+  const timezone = "America/New_York"
+  const series = giftScheduleSchema.parse({
+    kind: "daily",
+    days: [0],
+    time: "09:00",
+    series: { start: "2026-01-04", questions: ["First", "Last"] },
+  })
+  for (const schedule of [
+    daily("02:30"),
+    daily("01:30", [0, 2, 4]),
+    series,
+    { kind: "interval" as const, hours: 7 },
+  ]) {
+    const due = nextRunAt(
+      schedule,
+      timezone,
+      new Date("2026-01-01T01:05:00.350Z")
+    )!
+    for (const now of [
+      due,
+      new Date(+due + 7 * 3600000),
+      new Date("2026-03-08T07:30:00Z"),
+      new Date("2026-11-01T05:45:00Z"),
+      new Date("2026-11-01T06:30:00Z"),
+    ]) {
+      let expected = nextRunAt(schedule, timezone, due)
+      while (expected && expected <= now)
+        expected = nextRunAt(schedule, timezone, expected)
+      assert.deepEqual(
+        planDueRun({ schedule, timezone }, due, now).next,
+        expected
+      )
+    }
+  }
+})

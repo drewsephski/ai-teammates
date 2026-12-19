@@ -1056,3 +1056,28 @@ test("email cards are owner-scoped and saved edits are the only arguments claime
     /already decided/
   )
 })
+
+test("worker preferences respect chat ownership, temporary chats and the current account settings", async () => {
+  const { chatPreferences, isMemoryOn } = await import("../lib/memory")
+  const owner = "prefs"
+  await db.insert(schema.chats).values([
+    { id: "normal", userId: owner },
+    { id: "temporary", userId: owner, memoryMode: "off" },
+  ])
+  await rejects(chatPreferences(A, "normal"), /Chat not found/)
+  await rejects(chatPreferences(owner, "missing"), /Chat not found/)
+  assert.deepEqual(await chatPreferences(owner, "normal"), {
+    memoryOn: true,
+    timezone: null,
+  })
+  assert.equal(await isMemoryOn(owner, "temporary"), false)
+  await db.insert(schema.userSettings).values({
+    userId: owner,
+    memoryEnabled: false,
+    timezone: "America/Chicago",
+  })
+  assert.deepEqual(await chatPreferences(owner, "normal"), {
+    memoryOn: false,
+    timezone: "America/Chicago",
+  })
+})

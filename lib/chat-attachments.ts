@@ -2,14 +2,24 @@ import { locals } from "@trigger.dev/sdk"
 import { chat } from "@trigger.dev/sdk/ai"
 import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
-import type { ModelMessage, UIMessage } from "ai"
+import type { FilePart, ModelMessage, UIMessage } from "ai"
 import { db } from "@/db"
-import { chatAttachments, chats, chatTranscripts } from "@/db/schema"
+import {
+  chatAttachments,
+  chatContentKeys,
+  chats,
+  chatTranscripts,
+} from "@/db/schema"
 import { HttpError } from "@/lib/api-response"
 import { ensureChatContentKey, openChatMessages } from "@/lib/chat-content-key"
 import { assertWorkerChatSession } from "@/lib/chat-session-context"
 import { assertChatMessages } from "@/lib/chat-message-validation"
-import { openMessage, sealMessage } from "@/lib/chat-content-seal"
+import {
+  chatContentKeyBytes,
+  isSealedMessage,
+  openMessage,
+  sealMessage,
+} from "@/lib/chat-content-seal"
 import {
   attachmentId,
   chatAttachmentReferences,
@@ -17,6 +27,7 @@ import {
   attachmentTypeSchema,
   attachmentUrl,
   MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
   MAX_CHAT_ATTACHMENT_BYTES,
   MAX_MESSAGE_ATTACHMENT_BYTES,
   validAttachmentBytes,
@@ -124,11 +135,6 @@ export async function storeChatAttachment(
     if (!owned) throw new Error("Chat not found")
     // Reclaim abandoned draft uploads, including uploads whose response was
     // lost. Validated files are pinned before transcript persistence.
-    const [transcript] = await tx
-      .select({ entries: chatTranscripts.entries })
-      .from(chatTranscripts)
-      .where(eq(chatTranscripts.chatId, chatId))
-    const saved = JSON.stringify(transcript?.entries ?? [])
     const stale = await tx
       .select({ id: chatAttachments.id })
       .from(chatAttachments)
@@ -142,18 +148,27 @@ export async function storeChatAttachment(
           )
         )
       )
-    const abandoned = stale
-      .filter((file) => !saved.includes(attachmentUrl(file.id)))
-      .map((file) => file.id)
-    if (abandoned.length)
-      await tx
-        .delete(chatAttachments)
-        .where(
-          and(
-            eq(chatAttachments.chatId, chatId),
-            inArray(chatAttachments.id, abandoned)
+    // Only stale candidates need the transcript check. Keep it under the
+    // chat lock so a concurrent transcript save cannot race the deletion.
+    if (stale.length) {
+      const [transcript] = await tx
+        .select({ entries: chatTranscripts.entries })
+        .from(chatTranscripts)
+        .where(eq(chatTranscripts.chatId, chatId))
+      const saved = JSON.stringify(transcript?.entries ?? [])
+      const abandoned = stale
+        .filter((file) => !saved.includes(attachmentUrl(file.id)))
+        .map((file) => file.id)
+      if (abandoned.length)
+        await tx
+          .delete(chatAttachments)
+          .where(
+            and(
+              eq(chatAttachments.chatId, chatId),
+              inArray(chatAttachments.id, abandoned)
+            )
           )
-        )
+    }
     const [usage] = await tx
       .select({
         bytes: sql<number>`coalesce(sum(${chatAttachments.size}), 0)`,
@@ -185,14 +200,6 @@ export async function storeChatAttachment(
     mediaType,
     size: input.bytes.length,
     url: attachmentUrl(id),
-  }
-}
-
-// Only absence can recover in historical context; integrity/DB/access errors
-// retain their normal failure behavior and must never become placeholders.
-class MissingChatAttachmentError extends Error {
-  constructor() {
-    super("Attachment not found")
   }
 }
 
@@ -247,40 +254,129 @@ export async function validateChatAttachmentMessages(
   return ids
 }
 
+type OpenedFile = Pick<
+  typeof chatAttachments.$inferSelect,
+  "id" | "filename" | "mediaType" | "size"
+> & { base64: string }
+
+// One or two uploads always fit in a single payload read. For longer histories
+// plan batches by stored size to avoid loading 100 MiB of ciphertext at once.
+async function attachmentBatches(
+  userId: string,
+  chatId: string,
+  ids: string[]
+) {
+  if (ids.length * MAX_ATTACHMENT_BYTES <= MAX_MESSAGE_ATTACHMENT_BYTES)
+    return [ids]
+  const rows = await db
+    .select({ id: chatAttachments.id, size: chatAttachments.size })
+    .from(chatAttachments)
+    .innerJoin(chats, eq(chatAttachments.chatId, chats.id))
+    .where(
+      and(
+        eq(chats.userId, userId),
+        eq(chats.id, chatId),
+        inArray(chatAttachments.id, ids)
+      )
+    )
+  const sizes = new Map(rows.map(({ id, size }) => [id, size]))
+  const batches: string[][] = []
+  let batch: string[] = []
+  let bytes = 0
+  for (const id of ids) {
+    const size = sizes.get(id) ?? 0
+    if (bytes + size > MAX_MESSAGE_ATTACHMENT_BYTES) {
+      batches.push(batch)
+      batch = []
+      bytes = 0
+    }
+    batch.push(id)
+    bytes += size
+  }
+  batches.push(batch)
+  return batches
+}
+
+async function readAttachmentFiles(
+  userId: string,
+  chatId: string,
+  ids: string[],
+  history?: { requiredIds: readonly string[] }
+) {
+  const files = new Map<string, OpenedFile>()
+  const batches = await attachmentBatches(userId, chatId, ids)
+  for (const group of batches) {
+    // A left join distinguishes a missing file from a missing or foreign chat.
+    const rows = await db
+      .select({ key: chatContentKeys.key, file: chatAttachments })
+      .from(chats)
+      .leftJoin(chatContentKeys, eq(chatContentKeys.chatId, chats.id))
+      .leftJoin(
+        chatAttachments,
+        and(
+          eq(chatAttachments.chatId, chats.id),
+          inArray(chatAttachments.id, group)
+        )
+      )
+      .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+    if (!rows.length) throw new Error("Chat not found")
+    if (!rows[0].file) continue
+    if (!rows[0].key) throw new Error("Invalid chat content key")
+    const key = chatContentKeyBytes(rows[0].key)
+    for (const { file } of rows) {
+      if (!file) continue
+      const { id, filename, mediaType, size, sealed } = file
+      const message = { id, role: "user", parts: sealed }
+      if (!isSealedMessage(message)) throw new Error("Invalid attachment")
+      const opened = openMessage(message, chatId, key)
+      const part = opened.parts[0] as { text: string }
+      if (typeof part.text !== "string") throw new Error("Invalid attachment")
+      files.set(id, { id, filename, mediaType, size, base64: part.text })
+    }
+  }
+  const missing = ids.filter((id) => !files.has(id))
+  if (missing.length) {
+    if (!history || missing.some((id) => history.requiredIds.includes(id)))
+      throw new Error("Attachment not found")
+    // Only genuinely missing historical uploads can become placeholders.
+    // Never read payloads from another chat, even for the same owner.
+    const [foreign] = await db
+      .select({ id: chatAttachments.id })
+      .from(chatAttachments)
+      .where(inArray(chatAttachments.id, missing))
+      .limit(1)
+    if (foreign) throw new Error("Attachment not found")
+  }
+  return files
+}
+
 export async function readStoredAttachment(
   userId: string,
   chatId: string,
   id: string
 ) {
-  await assertAttachmentChat(userId, chatId)
-  const [file] = await db
-    .select()
-    .from(chatAttachments)
-    .where(and(eq(chatAttachments.id, id), eq(chatAttachments.chatId, chatId)))
-  if (!file) {
-    // A reference to another chat is not a missing historical upload.
-    const [foreign] = await db
-      .select({ id: chatAttachments.id })
-      .from(chatAttachments)
-      .where(eq(chatAttachments.id, id))
-    if (foreign) throw new Error("Attachment not found")
-    throw new MissingChatAttachmentError()
-  }
-  const key = await ensureChatContentKey(chatId)
-  if (!key) throw new Error("Chat not found")
-  const opened = openMessage(
-    { id, role: "user", parts: file.sealed },
-    chatId,
-    key
-  )
-  const part = opened.parts[0] as { text: string }
-  return {
-    id: file.id,
-    filename: file.filename,
-    mediaType: file.mediaType,
-    size: file.size,
-    bytes: Buffer.from(part.text, "base64"),
-  }
+  const files = await readAttachmentFiles(userId, chatId, [id])
+  const { base64, ...file } = files.get(id)!
+  return { ...file, bytes: Buffer.from(base64, "base64") }
+}
+
+function modelAttachmentId({ data }: FilePart) {
+  const url =
+    data instanceof URL
+      ? data.toString()
+      : typeof data === "object" &&
+          data !== null &&
+          "type" in data &&
+          data.type === "url" &&
+          "url" in data
+        ? String(data.url)
+        : typeof data === "string" && /^https?:/.test(data)
+          ? data
+          : undefined
+  if (!url) return
+  const id = attachmentId(url)
+  if (!id) throw new Error("Use an uploaded chat attachment")
+  return id
 }
 
 // Runs only after ownership checks, immediately before model generation. The
@@ -291,10 +387,26 @@ export async function hydrateChatAttachments(
   messages: ModelMessage[],
   history?: { requiredIds: readonly string[] }
 ): Promise<ModelMessage[]> {
-  const cache = new Map<
-    string,
-    Awaited<ReturnType<typeof readStoredAttachment>>
-  >()
+  const references = new Map<FilePart, string>()
+  for (const message of messages) {
+    if (message.role !== "user" || typeof message.content === "string") continue
+    let count = 0
+    for (const part of message.content) {
+      if (part.type !== "file") continue
+      const id = modelAttachmentId(part)
+      if (!id) continue
+      if (++count > MAX_ATTACHMENTS)
+        throw new Error("Too many attachments in this message")
+      references.set(part, id)
+    }
+  }
+  if (!references.size) return messages
+  const files = await readAttachmentFiles(
+    userId,
+    chatId,
+    [...new Set(references.values())],
+    history
+  )
   const output: ModelMessage[] = []
   for (const message of messages) {
     if (message.role !== "user" || typeof message.content === "string") {
@@ -302,53 +414,20 @@ export async function hydrateChatAttachments(
       continue
     }
     let total = 0
-    let count = 0
     const content = []
     for (const part of message.content) {
-      if (part.type !== "file") {
+      const id = part.type === "file" && references.get(part)
+      if (!id) {
         content.push(part)
         continue
       }
-      const data = part.data
-      const url =
-        data instanceof URL
-          ? data.toString()
-          : typeof data === "object" &&
-              data !== null &&
-              "type" in data &&
-              data.type === "url" &&
-              "url" in data
-            ? String(data.url)
-            : typeof data === "string" && /^https?:/.test(data)
-              ? data
-              : undefined
-      if (!url) {
-        content.push(part)
-        continue
-      }
-      const id = attachmentId(url)
-      if (!id) throw new Error("Use an uploaded chat attachment")
-      if (++count > MAX_ATTACHMENTS)
-        throw new Error("Too many attachments in this message")
-      let file = cache.get(id)
+      const file = files.get(id)
       if (!file) {
-        try {
-          file = await readStoredAttachment(userId, chatId, id)
-        } catch (error) {
-          if (
-            history &&
-            !history.requiredIds.includes(id) &&
-            error instanceof MissingChatAttachmentError
-          ) {
-            content.push({
-              type: "text" as const,
-              text: "[Earlier attachment unavailable; ask the person to attach it again]",
-            })
-            continue
-          }
-          throw error
-        }
-        cache.set(id, file)
+        content.push({
+          type: "text" as const,
+          text: "[Earlier attachment unavailable; ask the person to attach it again]",
+        })
+        continue
       }
       total += file.size
       if (total > MAX_MESSAGE_ATTACHMENT_BYTES)
@@ -358,7 +437,7 @@ export async function hydrateChatAttachments(
         file.mediaType === "application/json"
       ) {
         // Bound text independently of upload size to protect the model context.
-        const text = file.bytes.toString("utf8")
+        const text = Buffer.from(file.base64, "base64").toString("utf8")
         content.push({
           type: "text" as const,
           text: `Attached context: ${file.filename}\n${text.slice(0, 60000)}${text.length > 60000 ? "\n[Remaining file content omitted: 60,000 character limit]" : ""}`,
@@ -368,7 +447,7 @@ export async function hydrateChatAttachments(
           type: "file" as const,
           filename: file.filename,
           mediaType: file.mediaType,
-          data: { type: "data" as const, data: file.bytes.toString("base64") },
+          data: { type: "data" as const, data: file.base64 },
         })
     }
     output.push({ ...message, content })

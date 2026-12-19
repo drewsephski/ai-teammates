@@ -60,6 +60,41 @@ type StepPart = {
   error?: unknown
 }
 
+// Mail reads get a fresh provider log ID even when the result is identical.
+// Ignore only that diagnostic field for loop detection. Keep the actual
+// transcript, account binding, page tokens and nested provider data intact.
+function comparableOutput({ toolName, input, output }: StepPart) {
+  if (
+    toolName !== "executeAppTool" ||
+    typeof output !== "string" ||
+    !input ||
+    typeof input !== "object" ||
+    !("slug" in input) ||
+    (input.slug !== "OUTLOOK_QUERY_EMAILS" &&
+      input.slug !== "GMAIL_FETCH_EMAILS")
+  )
+    return output
+
+  try {
+    const value = JSON.parse(output)
+    if (
+      value?.status === "succeeded" &&
+      value.resultType === "completed" &&
+      !value.truncated &&
+      !value.error &&
+      typeof value.accountId === "string" &&
+      typeof value.logId === "string" &&
+      "data" in value
+    ) {
+      delete value.logId
+      return value
+    }
+  } catch {
+    // An unrecognized envelope still participates in exact comparison.
+  }
+  return output
+}
+
 // The tool calls a step made and what came back, without the call IDs, which
 // differ every time. Undefined for a step that called no tool.
 export function stepFingerprint(content: readonly StepPart[]) {
@@ -67,7 +102,7 @@ export function stepFingerprint(content: readonly StepPart[]) {
     part.type === "tool-call"
       ? [["call", part.toolName, part.input]]
       : part.type === "tool-result"
-        ? [["result", part.toolName, part.output]]
+        ? [["result", part.toolName, comparableOutput(part)]]
         : part.type === "tool-error"
           ? [["error", part.toolName, String(part.error)]]
           : []
@@ -83,8 +118,8 @@ export function repeatedSteps(
   const last = steps.at(-1)
   const print = last && stepFingerprint(last.content)
   if (!print) return 0
-  let count = 0
-  for (let index = steps.length - 1; index >= 0; index--) {
+  let count = 1
+  for (let index = steps.length - 2; index >= 0; index--) {
     if (stepFingerprint(steps[index].content) !== print) break
     count++
   }

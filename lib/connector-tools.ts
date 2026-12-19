@@ -1,4 +1,5 @@
 import { tool } from "ai"
+import { scanConnector, SCAN_PAGE_LIMIT } from "./connector-scan"
 import { z } from "zod"
 import { emailContextSchema, stageEmailDraft } from "@/lib/email-draft"
 import {
@@ -83,7 +84,11 @@ export type ConnectorRuntime = {
 // External writes wait for the owner. Reads, and actions the owner chose to
 // always allow for this bot, run straight away.
 export type ApprovalGate = {
-  required: (tool: AppTool, accountId: string) => Promise<boolean>
+  required: (
+    tool: AppTool,
+    accountId: string,
+    scanning?: boolean
+  ) => Promise<boolean>
   request: (call: {
     slug: string
     toolkit: string
@@ -342,6 +347,40 @@ function localDate(timeZone: string, now: Date) {
   return `${p.year}-${pad(p.month)}-${pad(p.day)}`
 }
 
+export const executeAppSchema = z.object({
+  slug: slugSchema,
+  arguments: z.record(z.string(), z.unknown()),
+  scan: z
+    .enum(["count", "collect"])
+    .optional()
+    .describe(
+      "For all pages of GMAIL_FETCH_EMAILS, OUTLOOK_QUERY_EMAILS, GOOGLECALENDAR_EVENTS_LIST or GOOGLEDRIVE_LIST_FILES only. count returns distinct ID count, collect also returns bounded records. Omit for a single page or any other action."
+    ),
+  accountId: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "Which connected account to use, from a requires_input result's accounts. Omit it when the app has one account."
+    ),
+  prepareOnly: z
+    .boolean()
+    .optional()
+    .describe(
+      "For email drafts: true stages an editable email card without sending or creating a provider draft. Load a direct-send or thread-reply schema first."
+    ),
+  emailContext: emailContextSchema.optional(),
+  summary: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .describe(
+      "For writes: one plain sentence the owner reads on the approval card, naming the recipient or target and the gist, e.g. 'Email Sam Lee the Q3 summary'."
+    ),
+})
+
 export function createAppTools(
   userId: string,
   runtime: ConnectorRuntime,
@@ -350,13 +389,16 @@ export function createAppTools(
     // The owner's saved timezone, for "today" in a tracker review
     timeZone?: () => Promise<string | null | undefined>
     now?: () => Date
+    canScan?: () => boolean
   } = {}
 ) {
-  // The accounts each schema was loaded under, so a replaced account is caught
+  // Parallel tool calls draw from the same per-turn scan allowance.
+  let scanPages = 0
   const snapshots = new Map<string, TrackerSnapshot>()
   const reviewedSheets = new Set<string>()
   const attemptedSheets = new Set<string>()
   const heldEdits = new Set<string>()
+  // The accounts each schema was loaded under, so a replaced account is caught
   const discovered = new Map<string, { tool: AppTool; accountIds: string[] }>()
   function remember(entry: AppTool, accounts: AppAccount[]) {
     const ids = accounts
@@ -506,44 +548,21 @@ export function createAppTools(
     executeAppTool: tool({
       description:
         "Run a tool whose full schema was loaded this turn through searchAppTools or getAppToolSchema. Match the schema exactly. Perform writes only when requested. Writes such as sending, posting, creating or deleting may return approval_required: Krafty then shows the owner an approval card and notifies their phone, so don't ask for confirmation in text first. Check status and provider data before claiming success. An unknown outcome must be verified with a read tool before retrying a write. If the person has more than one account for the app, this returns status=requires_input with the accounts: ask which one with askUser, then call again with that accountId.",
-      inputSchema: z.object({
-        slug: slugSchema,
-        arguments: z.record(z.string(), z.unknown()),
-        accountId: z
-          .string()
-          .min(1)
-          .max(200)
-          .optional()
-          .describe(
-            "Which connected account to use, from a requires_input result's accounts. Omit it when the app has one account."
-          ),
-        prepareOnly: z
-          .boolean()
-          .optional()
-          .describe(
-            "For email drafts: true stages an editable email card without sending or creating a provider draft. Load a direct-send or thread-reply schema first."
-          ),
-        emailContext: emailContextSchema.optional(),
-        summary: z
-          .string()
-          .trim()
-          .max(300)
-          .optional()
-          .describe(
-            "For writes: one plain sentence the owner reads on the approval card, naming the recipient or target and the gist, e.g. 'Email Sam Lee the Q3 summary'."
-          ),
-      }),
-      execute: async (
+      inputSchema: executeAppSchema,
+      execute: async function executeApp(
         {
           slug,
+          scan,
           arguments: input,
           summary,
           prepareOnly,
           emailContext,
           accountId: requestedAccountId,
         },
-        { abortSignal }
-      ) => {
+        context,
+        scanning = false
+      ): Promise<string> {
+        const { abortSignal } = context
         const loaded = discovered.get(slug)
         const entry = loaded?.tool
         if (!entry?.inputSchema)
@@ -551,6 +570,29 @@ export function createAppTools(
             "SCHEMA_REQUIRED",
             "Load the full schema with getAppToolSchema (for a known slug) or searchAppTools before executing. This attempt did not run."
           )
+        if (scan) {
+          if (prepareOnly || emailContext || summary)
+            return failure("INVALID_SCAN", "Scans are read-only. Nothing ran.")
+          return scanConnector({
+            slug,
+            toolkit: entry.toolkit,
+            input,
+            schema: entry.inputSchema,
+            mode: scan,
+            accountId: requestedAccountId,
+            signal: abortSignal,
+            takePage: () => {
+              if (scanPages >= SCAN_PAGE_LIMIT || options.canScan?.() === false)
+                return false
+              scanPages++
+              return true
+            },
+            // Reuse discovery, validation, account selection and the approval
+            // gate on every page. Only the first page may resolve an account.
+            read: (args, accountId) =>
+              executeApp({ slug, arguments: args, accountId }, context, true),
+          })
+        }
         const chosen = await chooseAccount(entry.toolkit, requestedAccountId)
         if (!chosen.account) return chosen.reply
         const account = chosen.account
@@ -665,8 +707,13 @@ export function createAppTools(
         if (
           gate &&
           !toOwner &&
-          (email || (await gate.required(entry, account.id)))
+          (email || (await gate.required(entry, account.id, scanning)))
         ) {
+          if (scanning)
+            return failure(
+              "INVALID_SCAN",
+              "Scans cannot run actions requiring approval."
+            )
           const editKey = sheetWrite
             ? JSON.stringify(executionInput)
             : undefined
