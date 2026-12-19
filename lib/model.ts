@@ -132,8 +132,41 @@ function withModelDefaults(options: CallOptions, vision: boolean): CallOptions {
   }
 }
 
-// GLM handles text and tools; Luna handles a step whose current turn has an
-// image in it, or whose history includes an attached PDF.
+// Neon has independent token windows per model, but also account-wide caps.
+// Only the explicit per-model denial permits a switch. A generic 429 or the
+// tpm_rate_limited code alone doesn't distinguish the two.
+// https://neon.com/docs/ai-gateway/recipes/model-fallback
+class GatewayRateLimit extends APICallError {
+  readonly perModel: boolean
+
+  constructor(error: APICallError) {
+    super({
+      message: "Neon AI Gateway rate limit reached",
+      url: error.url,
+      requestBodyValues: undefined,
+      statusCode: 429,
+      // Don't let SDK retries replay the chain after a minute-long Retry-After.
+      isRetryable: false,
+    })
+    this.perModel = /AI Gateway (?:input|output) token limit for model\b/i.test(
+      error.message
+    )
+  }
+}
+
+async function gatewayRequest<T>(request: PromiseLike<T>): Promise<T> {
+  try {
+    return await request
+  } catch (error) {
+    if (APICallError.isInstance(error) && error.statusCode === 429)
+      throw new GatewayRateLimit(error)
+    throw error
+  }
+}
+
+// A rejected text request has produced no output or tool call. Luna can
+// serve it through the same gateway, with its own pricing and token budget.
+// Images and PDFs require Luna and must never fall back to text-only GLM.
 function gatewayModel(messages: readonly ModelMessage[]): Model {
   const vision =
     hasImages(currentTurn(messages)) ||
@@ -145,15 +178,28 @@ function gatewayModel(messages: readonly ModelMessage[]): Model {
           (part) => part.type === "file" && part.mediaType === "application/pdf"
         )
     )
-  const model = neon(vision ? visionModelId : textModelId)
+  const luna = neonModel(visionModelId)
+  if (vision) return luna
+  return withFallback(
+    neonModel(textModelId),
+    luna,
+    () => Sentry.logger.info("GLM token limit reached, using Luna"),
+    (error) => error instanceof GatewayRateLimit && error.perModel
+  )
+}
+
+function neonModel(modelId: typeof textModelId | typeof visionModelId): Model {
+  const model = neon(modelId)
+  const vision = modelId === visionModelId
   const gateway: GatewayModel = {
     specificationVersion: model.specificationVersion,
     provider: model.provider,
     modelId: model.modelId,
     supportedUrls: model.supportedUrls,
     doGenerate: (options) =>
-      model.doGenerate(withModelDefaults(options, vision)),
-    doStream: (options) => model.doStream(withModelDefaults(options, vision)),
+      gatewayRequest(model.doGenerate(withModelDefaults(options, vision))),
+    doStream: (options) =>
+      gatewayRequest(model.doStream(withModelDefaults(options, vision))),
   }
   // Lifts the gateway's older provider to the interface Anthropic's uses
   return wrapLanguageModel({ model: gateway, middleware: [] })
@@ -232,7 +278,8 @@ async function started(result: ModelStream): Promise<ModelStream> {
 export function withFallback(
   primary: Model,
   fallback: Model,
-  onFallback: (error: unknown) => void
+  onFallback: (error: unknown) => void,
+  shouldFallback: (error: unknown) => boolean = () => true
 ): Model {
   let served = primary
   async function call<T>(
@@ -243,7 +290,7 @@ export function withFallback(
     try {
       return await run(primary)
     } catch (error) {
-      if (signal?.aborted) throw error
+      if (signal?.aborted || !shouldFallback(error)) throw error
       onFallback(error)
       served = fallback
       return run(fallback)
