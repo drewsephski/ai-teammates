@@ -172,6 +172,23 @@ export async function startChatSession(
     owned.kind === "direct" &&
     (!owned.bots[0].setupComplete || !owned.lastMessagePreview)
   ) {
+    // Only Run it now provisions this direct chat. Its first message is the
+    // reviewed task, so the normal proposal must never race it on preload.
+    if (owned.id.startsWith("chat_quick_") && owned.bots[0].setupComplete) {
+      const bot = owned.bots[0]
+      const sent = await postChatMessage(
+        owned.id,
+        {
+          id: `quick_${bot.id}`,
+          displayPrompt: `Run my first task as ${bot.name} and show me the result here.`,
+          text: `Run my first task now: ${bot.job}. Follow your instructions, do the work and show me the result here. Ask for missing access or details only if needed. Do not schedule another routine.`,
+        },
+        { botId: bot.id, once: true }
+      )
+      if (!sent?.publicAccessToken) throw new Error("Couldn't reach the bot")
+      Sentry.logger?.info("first_run_started", { "bot.id": bot.id })
+      return { publicAccessToken: sent.publicAccessToken }
+    }
     const session = await startBotSetupSession(
       owned.id,
       owned.bots[0],

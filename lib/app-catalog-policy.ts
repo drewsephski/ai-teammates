@@ -151,6 +151,14 @@ function singular(word: string) {
   return word
 }
 
+// Suggest only known brands. Never send free-form job text as a toolkit slug.
+export function conceptApps(query: string) {
+  const text = words(query).join(" ")
+  return CONCEPT_TERMS.flatMap(([pattern, terms]) =>
+    pattern.test(text) ? terms : []
+  )
+}
+
 // Alternative queries to try after `query`, best first, never repeating it.
 // At most MAX_CATALOG_SEARCHES - 1 of them.
 export function refineCatalogQueries(query: string): string[] {
@@ -170,9 +178,7 @@ export function refineCatalogQueries(query: string): string[] {
   // 1. The same words without filler ("find my school grades" -> "school grades")
   add(salient.join(" "))
   // 2. Well-known services for the category the words describe
-  const text = words(query).join(" ")
-  for (const [pattern, terms] of CONCEPT_TERMS)
-    if (pattern.test(text)) for (const term of terms) add(term)
+  for (const term of conceptApps(query)) add(term)
   // 3. The most specific single word (longest first, then earliest)
   const single = [...new Set(salient.map(singular))]
     .map((word, index) => ({ word, index }))

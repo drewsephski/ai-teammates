@@ -193,6 +193,32 @@ export async function limitedConnectorToolkits(userId: string) {
   return limitedToolkits(userId)
 }
 
+export async function connectorSlots(userId: string) {
+  const accounts: { toolkit: string; active: boolean }[] = []
+  let cursor: string | undefined
+  do {
+    // Pending OAuth flows occupy the slot too; parallel tabs cannot reserve
+    // different apps before either connection becomes active.
+    const page = await getComposio().connectedAccounts.list({
+      userIds: [userId],
+      statuses: ["ACTIVE", "INITIATED", "INITIALIZING"],
+      accountType: "PRIVATE",
+      limit: 100,
+      cursor,
+    })
+    accounts.push(
+      ...page.items
+        .filter((account) => holdsAppSlot(account))
+        .map((account) => ({
+          active: account.status === "ACTIVE" && !account.isDisabled,
+          toolkit: account.toolkit.slug,
+        }))
+    )
+    cursor = page.nextCursor ?? undefined
+  } while (cursor)
+  return accounts
+}
+
 export async function authorizeConnector(
   userId: string,
   toolkit: string,
@@ -201,28 +227,7 @@ export async function authorizeConnector(
   return withSandboxLock(`connections:${userId}`, async () => {
     const plan = await getAccountPlan(userId)
     if (plan.tier === "free") {
-      const accounts: AppAccount[] = []
-      let cursor: string | undefined
-      do {
-        // Pending OAuth flows occupy the slot too; parallel tabs cannot reserve
-        // different apps before either connection becomes active.
-        const page = await getComposio().connectedAccounts.list({
-          userIds: [userId],
-          statuses: ["ACTIVE", "INITIATED", "INITIALIZING"],
-          accountType: "PRIVATE",
-          limit: 100,
-          cursor,
-        })
-        accounts.push(
-          ...page.items
-            .filter((account) => holdsAppSlot(account))
-            .map((account) => ({
-              id: account.id,
-              toolkit: account.toolkit.slug,
-            }))
-        )
-        cursor = page.nextCursor ?? undefined
-      } while (cursor)
+      const accounts = await connectorSlots(userId)
       assertAppCapacity(plan.tier, accounts, toolkit)
     }
     const session = await createConnectorSession(userId)

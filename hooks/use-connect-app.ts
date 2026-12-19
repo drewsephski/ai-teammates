@@ -12,7 +12,7 @@ export type ConnectAppContext = {
 }
 
 type ConnectAppResult =
-  | { ok: true; url: string; accountId: string }
+  | { ok: true; url: string; accountId: string; state?: string }
   | { ok: false; limitReached: true }
 
 export type ConnectAppAction = (
@@ -42,10 +42,11 @@ export function useConnectApp({
   const [connecting, setConnecting] = useState(false)
 
   async function start(slug: string) {
-    const popup = window.open("about:blank", "_blank")
-    if (popup) popup.opener = null
+    let popup: Window | null = null
     setConnecting(true)
     try {
+      popup = window.open("about:blank", "_blank")
+      if (popup) popup.opener = null
       const result = await connect(slug, context)
       if (!result.ok) {
         popup?.close()
@@ -61,7 +62,12 @@ export function useConnectApp({
         return undefined
       }
       if (popup) popup.location.replace(result.url)
-      return { url: result.url, accountId: result.accountId }
+      return {
+        url: result.url,
+        accountId: result.accountId,
+        state: result.state,
+        popup,
+      }
     } catch (error) {
       popup?.close()
       toast.add({

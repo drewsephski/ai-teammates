@@ -199,31 +199,37 @@ export async function touchMemories(ids: string[]) {
 
 type Actor = (typeof memoryEvents.$inferInsert)["actor"]
 
-export async function writeMemory(input: {
-  userId: string
-  botId: string | null
-  kind: MemoryKind
-  content: string
-  importance: number
-  source: Memory["source"]
-  actor: Actor
-  confidence?: number
-  pinned?: boolean
-  sensitivity?: Memory["sensitivity"]
-  chatId?: string | null
-  evidenceQuote?: string | null
-  dueAt?: Date | null
-}) {
+export async function writeMemory(
+  input: {
+    // A server-derived ID for idempotent writes such as quick setup.
+    id?: string
+    userId: string
+    botId: string | null
+    kind: MemoryKind
+    content: string
+    importance: number
+    source: Memory["source"]
+    actor: Actor
+    confidence?: number
+    pinned?: boolean
+    sensitivity?: Memory["sensitivity"]
+    chatId?: string | null
+    evidenceQuote?: string | null
+    dueAt?: Date | null
+  },
+  embedContent = embedText
+) {
   const content = input.content.trim()
   if (containsSecret(content))
     throw new Error(
       "That looks like a password, key or card number, which is never saved to memory."
     )
-  const embedding = await embedText(content)
+  const embedding = await embedContent(content)
   return db.transaction(async (tx) => {
     const [row] = await tx
       .insert(memories)
       .values({
+        id: input.id,
         userId: input.userId,
         botId: input.botId,
         kind: input.kind,
@@ -238,7 +244,20 @@ export async function writeMemory(input: {
         evidenceQuote: input.evidenceQuote ?? null,
         dueAt: input.dueAt ?? null,
       })
+      .onConflictDoNothing()
       .returning(memoryColumns)
+    if (!row) {
+      const existing =
+        input.id &&
+        (await tx
+          .select(memoryColumns)
+          .from(memories)
+          .where(
+            and(eq(memories.userId, input.userId), eq(memories.id, input.id))
+          ))
+      if (!existing || !existing[0]) throw new Error("Memory not found")
+      return existing[0]
+    }
     await tx.insert(memoryEvents).values({
       memoryId: row.id,
       userId: input.userId,

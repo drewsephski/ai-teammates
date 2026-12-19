@@ -47,7 +47,12 @@ export async function connectApp(
     path: "/",
     maxAge: 600,
   })
-  return { ok: true as const, url: started.url, accountId: started.accountId }
+  return {
+    ok: true as const,
+    url: started.url,
+    accountId: started.accountId,
+    state: started.state,
+  }
 }
 
 export async function completeAppConnection(values: ConnectorCallback) {

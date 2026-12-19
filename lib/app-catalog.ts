@@ -21,6 +21,7 @@ export type CatalogToolkit = {
   logo?: string | null
 }
 export type CatalogAuth = {
+  category?: string
   noAuth?: boolean
   managedSchemes?: string[]
   name?: string
@@ -76,6 +77,7 @@ async function composioToolkitAuth(slugs: string[]) {
       found.set(toolkit.slug, {
         noAuth: toolkit.noAuth,
         managedSchemes: toolkit.composioManagedAuthSchemes,
+        category: toolkit.meta?.categories?.[0]?.name,
         name: toolkit.name,
         logo: toolkit.meta?.logo ?? null,
       })
@@ -147,9 +149,9 @@ export const defaultAppCatalogDeps: AppCatalogDeps = {
 }
 
 // Auth for each slug, fetching only those not cached
-async function toolkitAuth(
+export async function toolkitAuth(
   slugs: string[],
-  deps: Pick<AppCatalogDeps, "getToolkitAuth">
+  deps: Pick<AppCatalogDeps, "getToolkitAuth"> = defaultAppCatalogDeps
 ) {
   const now = Date.now()
   const result = new Map<string, CatalogAuth>()

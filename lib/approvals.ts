@@ -1,5 +1,16 @@
 import * as Sentry from "@sentry/node"
-import { and, count, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm"
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  lt,
+  sql,
+} from "drizzle-orm"
 
 import { db } from "@/db"
 import {
@@ -506,6 +517,33 @@ async function recordApprovalDecision(
     chatId: row.chatId,
     dedupeKey: `approval:${row.id}:decided`,
   })
+
+  if (decision !== "deny" && row.botId.startsWith("bot_quick_")) {
+    // A failed analytics lookup must never interfere with execution.
+    try {
+      const [first] = await db
+        .select({ id: approvals.id })
+        .from(approvals)
+        .where(
+          and(
+            eq(approvals.userId, userId),
+            eq(approvals.botId, row.botId),
+            inArray(approvals.state, [
+              "approved",
+              "running",
+              "executed",
+              "failed",
+            ])
+          )
+        )
+        .orderBy(asc(approvals.decidedAt), asc(approvals.id))
+        .limit(1)
+      if (first?.id === row.id)
+        Sentry.logger.info("first_approval", { "bot.id": row.botId })
+    } catch (error) {
+      Sentry.captureException(error)
+    }
+  }
 
   // Ran here, so an approval never waits on the bot to remember it. A runner
   // that fails leaves the claim to runApprovedAction, as before.

@@ -88,6 +88,11 @@ export function ConnectorMarketplace({
         // Lets the chat tab that started this connection settle its card.
         if (questionId)
           postAppConnection({ questionId, connected, woke, inputSeq })
+        else
+          postAppConnection({
+            questionId: `setup:${connectionCallback.state}`,
+            connected,
+          })
         toast.add({
           type: connected ? "success" : "error",
           title: connected
@@ -100,6 +105,10 @@ export function ConnectorMarketplace({
         setRevision((value) => value + 1)
         router.refresh()
       } catch (error) {
+        postAppConnection({
+          questionId: `setup:${connectionCallback.state}`,
+          connected: false,
+        })
         toast.add({
           type: "error",
           title: "Couldn't verify the connection",

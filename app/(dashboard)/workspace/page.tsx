@@ -1,4 +1,7 @@
 import { Suspense } from "react"
+import { cookies } from "next/headers"
+import { WorkspaceSetup } from "@/components/quick-setup/workspace"
+import { teamOperationId } from "@/lib/team-policy"
 import { auth } from "@clerk/nextjs/server"
 
 import { AppPageHeader } from "@/components/app-page-header"
@@ -24,7 +27,8 @@ export default async function WorkspacePage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
-  await auth.protect()
+  const { userId } = await auth.protect()
+  const cookie = `setup_${teamOperationId(userId, "workspace", "skip")}`
 
   const params = await searchParams
   const { role, create } = params
@@ -70,11 +74,12 @@ export default async function WorkspacePage({
           <NoticesSection notices={notices} />
         </Suspense>
         <Suspense fallback={<SectionLoading label="Loading teammates" />}>
-          <BotsSection bots={bots} />
+          <BotsSection
+            bots={bots}
+            cookie={cookie}
+            offerSetup={!template && !preset && !connectionCallback}
+          />
         </Suspense>
-        <div className="flex justify-center">
-          <CreateBotButton size="lg">Create bot</CreateBotButton>
-        </div>
         <Suspense
           fallback={<SectionLoading label="Loading suggestions and apps" />}
         >
@@ -105,10 +110,26 @@ function SectionLoading({ label }: { label: string }) {
 
 async function BotsSection({
   bots,
+  cookie,
+  offerSetup,
 }: {
   bots: ReturnType<typeof getWorkspaceBots>
+  cookie: string
+  offerSetup: boolean
 }) {
-  return <WorkspaceBots bots={await bots} live />
+  const [list, store] = await Promise.all([bots, cookies()])
+  return (
+    <>
+      <WorkspaceBots bots={list} live />
+      <div className="flex flex-wrap justify-center gap-3">
+        <CreateBotButton size="lg">Create bot</CreateBotButton>
+        <WorkspaceSetup
+          cookie={cookie}
+          auto={offerSetup && !list.length && !store.has(cookie)}
+        />
+      </div>
+    </>
+  )
 }
 
 async function NoticesSection({
