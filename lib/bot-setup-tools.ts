@@ -163,6 +163,25 @@ function names(cards: AppConnectionCard[]) {
   return cards.map((card) => card.name).join(" or ")
 }
 
+export function appConnectionQuestion(
+  question: string,
+  cards: AppConnectionCard[],
+  apps: { name: string }[] = cards
+): BotQuestion {
+  const [card] = cards
+  return {
+    question:
+      card.state === "planLimit"
+        ? `Your current plan's connected apps are all in use. Disconnect one to connect ${apps.length > 1 ? apps.map((app) => app.name).join(" or ") : card.name}.`
+        : card.reconnect
+          ? `Your ${names(cards)} connection expired. Reconnect it so I can continue.`
+          : question,
+    options: APP_CONNECTION_OPTIONS,
+    appConnection: card,
+    ...(cards.length > 1 && { appConnections: cards }),
+  }
+}
+
 export function createBotSetupTools(
   save: (profile: BotProfile) => Promise<BotProfile>,
   options: {
@@ -193,18 +212,7 @@ export function createBotSetupTools(
             apps,
             options.prepareAppConnection
           )
-          const [card] = cards
-          return {
-            question:
-              card.state === "planLimit"
-                ? `Your current plan's connected apps are all in use. Disconnect one to connect ${apps.length > 1 ? apps.map((app) => app.name).join(" or ") : card.name}.`
-                : card.reconnect
-                  ? `Your ${names(cards)} connection expired. Reconnect it so I can continue.`
-                  : parsed.question,
-            options: APP_CONNECTION_OPTIONS,
-            appConnection: card,
-            ...(cards.length > 1 && { appConnections: cards }),
-          }
+          return appConnectionQuestion(parsed.question, cards, apps)
         }
         if (!parsed.computerLogin) return parsed
         if (!options.prepareComputerLogin)

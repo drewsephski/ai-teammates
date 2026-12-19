@@ -6,12 +6,15 @@ import {
   botInsertSchema,
   bots,
   chatMembers,
+  chatTranscripts,
   chats,
   groupChatInsertSchema,
   type BotInsert,
   type GroupChatInsert,
 } from "@/db/schema"
 import { withSandboxLock } from "@/lib/sandbox-lock"
+import type { ChatUIMessage } from "@/lib/sandbox-tools"
+import { assertChatMessages } from "@/lib/chat-message-validation"
 import {
   assertBotCapacity,
   FREE_BOT_LIMIT_ERROR,
@@ -63,12 +66,14 @@ async function assertFreeBotAccess(userId: string, botId: string) {
     throw new Error(FREE_BOT_LIMIT_ERROR)
 }
 
+type Opening = { preview: string; messages: ChatUIMessage[] }
+
 // Used by authenticated actions and durable agent tools; never imports Next.js.
 export async function provisionTeammate(
   userId: string,
   values: BotInsert,
   ids = { botId: nanoid(), chatId: nanoid() },
-  options: { setup?: boolean; computer?: boolean } = {}
+  options: { setup?: boolean; computer?: boolean; opening?: Opening } = {}
 ) {
   const data = botInsertSchema.parse(values)
   return withSandboxLock(`team:${userId}`, async () => {
@@ -86,7 +91,7 @@ export async function provisionTeammate(
     await assertTeamAccess(userId, computer)
     // The account computer is created on the first real desktop or tool request.
     const bot = await db.transaction((tx) =>
-      insertTeammate(tx, userId, data, ids, !options.setup)
+      insertTeammate(tx, userId, data, ids, !options.setup, options.opening)
     )
     return { bot, chatId: ids.chatId }
   })
@@ -99,7 +104,8 @@ export async function insertTeammate(
   userId: string,
   data: BotInsert,
   ids: { botId: string; chatId: string },
-  setupComplete: boolean
+  setupComplete: boolean,
+  opening?: Opening
 ) {
   const [bot] = await tx
     .insert(bots)
@@ -111,8 +117,24 @@ export async function insertTeammate(
       setupComplete,
     })
     .returning()
-  await tx.insert(chats).values({ id: ids.chatId, userId, kind: "direct" })
+  await tx.insert(chats).values({
+    id: ids.chatId,
+    userId,
+    kind: "direct",
+    lastMessagePreview: opening?.preview,
+  })
   await tx.insert(chatMembers).values({ chatId: ids.chatId, botId: bot.id })
+  if (opening) {
+    await assertChatMessages(opening.messages)
+    await tx.insert(chatTranscripts).values({
+      chatId: ids.chatId,
+      entries: opening.messages.map((message) => ({
+        id: message.id,
+        message,
+        final: true,
+      })),
+    })
+  }
   return bot
 }
 

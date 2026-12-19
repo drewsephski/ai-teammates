@@ -16,6 +16,7 @@ const EXCEL = { toolkit: "excel", name: "Excel" }
 // Outlook" offers Outlook rather than every email app.
 const BRANDS: [RegExp, IntentApp][] = [
   [/\bg-?mail\b/, GMAIL],
+  [/\bfirecrawl\b/, { toolkit: "firecrawl", name: "Firecrawl" }],
   [/\b(?:outlook|hotmail)\b/, OUTLOOK],
   [/\bgoogle calendar\b|\bgcal\b/, GOOGLE_CALENDAR],
   // A pasted link names the service too: "here's my tracker: <link>"
@@ -89,6 +90,6 @@ export function appIntentInstructions(
   return [
     `Connection check for the latest message: it looks like it needs ${intent.need}, and the person has no ${names} connection.`,
     `If the request really needs ${intent.need} (not just a mention of it), make your first tool call askUser with appConnections: ${cards}, and a question saying what you'll do once connected (for example 'Connect your email so I can send this to Sam.'). This shows a connect card for each app, so the person can pick the one they use. Don't call findApps or searchAppTools first, don't reply in text that they need to connect something, and don't ask which app they use: the cards ask that.`,
-    "If askUser says one of these apps is already connected, use searchAppTools instead. If it refuses every card, fall back to findApps or the computer as usual. If the request doesn't need these apps, ignore this check.",
+    "A follow-up like 'what about Gmail?' after a connection problem is a request for that app's card. Never send the person to Apps to sign in or ask for credentials in chat. If askUser says one of these apps is already connected, use searchAppTools instead. If it refuses every card, fall back to findApps or the computer as usual. If the request doesn't need these apps, ignore this check.",
   ].join(" ")
 }

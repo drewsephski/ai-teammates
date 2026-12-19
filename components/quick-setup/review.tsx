@@ -111,9 +111,9 @@ export function Review({
               <ConnectorLogo app={app} className="size-6" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{app.name}</span>
-                {queued && (
+                {!app.noAuth && !context.active.includes(app.slug) && (
                   <span className="text-xs text-muted-foreground">
-                    Sign in on run
+                    {queued ? "Sign in before chat" : "Connect in chat"}
                   </span>
                 )}
               </span>
@@ -149,8 +149,8 @@ export function Review({
           (app) => !app.noAuth && !context.active.includes(app.slug)
         ) && (
           <p className="text-sm text-muted-foreground">
-            Select Connect to sign in after you tap Run it now. Leave other apps
-            for later.
+            Your bot will show a sign-in card in chat. Choose Connect to sign in
+            before the chat opens.
           </p>
         )}
       </section>

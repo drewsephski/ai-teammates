@@ -358,3 +358,29 @@ test("a card waits while another card in its set is connecting", () => {
     true
   )
 })
+
+test("the saved setup prompt renders a Firecrawl Connect button in chat", async () => {
+  const { setupOpening } = await import("../lib/quick-setup-opening")
+  const { ChatQuestion } = await import("../components/chat-question")
+  const opening = setupOpening(
+    { id: "bot_quick_test", name: "Pulse", job: "Recap projects" },
+    [{ toolkit: "firecrawl", name: "Firecrawl", logo: null, state: "connect" }]
+  )
+  const part = opening?.messages[1].parts.at(-1)
+  assert.ok(part?.type === "tool-askUser")
+  const view = render(
+    <AppRouterContext.Provider value={router}>
+      <ChatQuestion
+        active
+        part={part}
+        busy={false}
+        chatId="chat_quick_test"
+        botId="bot_quick_test"
+        onAnswer={() => {}}
+        onDismiss={() => {}}
+      />
+    </AppRouterContext.Provider>
+  )
+  assert.ok(view.getByText("Firecrawl"))
+  assert.ok(view.getByRole("button", { name: "Connect" }))
+})

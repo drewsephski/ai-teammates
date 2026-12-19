@@ -4,6 +4,7 @@ import {
   NO_APP_MATCH_MESSAGE,
   appCatalogEntry,
   appConnectionState,
+  isConnectable,
   refineCatalogQueries,
   type ToolkitAuth,
 } from "@/lib/app-catalog-policy"
@@ -20,10 +21,8 @@ export type CatalogToolkit = {
   name: string
   logo?: string | null
 }
-export type CatalogAuth = {
+export type CatalogAuth = Omit<ToolkitAuth, "projectConfigured"> & {
   category?: string
-  noAuth?: boolean
-  managedSchemes?: string[]
   name?: string
   logo?: string | null
 }
@@ -77,6 +76,7 @@ async function composioToolkitAuth(slugs: string[]) {
       found.set(toolkit.slug, {
         noAuth: toolkit.noAuth,
         managedSchemes: toolkit.composioManagedAuthSchemes,
+        authSchemes: toolkit.authSchemes,
         category: toolkit.meta?.categories?.[0]?.name,
         name: toolkit.name,
         logo: toolkit.meta?.logo ?? null,
@@ -186,12 +186,10 @@ async function toolkitPolicyAuth(
   auth: CatalogAuth,
   deps: Pick<AppCatalogDeps, "projectToolkits">
 ): Promise<ToolkitAuth> {
-  const managed = auth.noAuth === true || (auth.managedSchemes?.length ?? 0) > 0
-  return {
-    noAuth: auth.noAuth,
-    managedSchemes: auth.managedSchemes,
-    projectConfigured: managed ? false : (await projectSlugs(deps)).has(slug),
-  }
+  const policy = { ...auth, projectConfigured: false }
+  if (!isConnectable(policy))
+    policy.projectConfigured = (await projectSlugs(deps)).has(slug)
+  return policy
 }
 
 async function reconnectSets(
@@ -290,6 +288,44 @@ export async function findApps(
   }
 }
 
+// A setup selection is a list of independent apps, not alternatives. Check
+// ownership, permissions and plan once for the entire selection.
+export async function setupAppConnections(
+  userId: string,
+  slugs: string[],
+  deps: AppCatalogDeps = defaultAppCatalogDeps
+) {
+  if (!slugs.length || !deps.configured()) return []
+  const selected = [...new Set(slugs)]
+  const [auth, accounts, tier] = await Promise.all([
+    toolkitAuth(selected, deps),
+    deps.accounts(userId),
+    deps.tier(userId),
+  ])
+  const { reconnect, limited } = await reconnectSets(userId, accounts, deps)
+  const cards = []
+  for (const toolkit of selected) {
+    const details = auth.get(toolkit)
+    if (!details || details.noAuth) continue
+    const entry = appCatalogEntry(
+      {
+        toolkit,
+        name: details.name?.trim().slice(0, 80) || toolkit.slice(0, 80),
+        logo: details.logo,
+      },
+      await toolkitPolicyAuth(toolkit, details, deps),
+      accounts,
+      tier,
+      reconnect,
+      limited
+    )
+    if (!entry.connectable || (entry.connected && !entry.needsReconnect))
+      continue
+    cards.push({ toolkit, ...connectionCard(entry) })
+  }
+  return cards
+}
+
 // The card's name, logo and state, from the catalog and never from the model.
 // Throws a message written for the model when no card can be shown.
 export async function prepareAppConnection(
@@ -319,6 +355,10 @@ export async function prepareAppConnection(
     reconnect,
     limited
   )
+  return connectionCard(entry)
+}
+
+function connectionCard(entry: ReturnType<typeof appCatalogEntry>) {
   const state = appConnectionState(entry)
   // `reconnect` is set only for an app that was connected and stopped working
   return {

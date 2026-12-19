@@ -5,7 +5,7 @@ import { z } from "zod"
 
 import { db } from "@/db"
 import { routines } from "@/db/schema"
-import { toolkitAuth } from "@/lib/app-catalog"
+import { setupAppConnections, toolkitAuth } from "@/lib/app-catalog"
 import { httpsLogo } from "@/lib/app-catalog-policy"
 import { FREE_BOT_LIMIT_ERROR, planLimits } from "@/lib/billing-policy"
 import { connectorSlots, toolkitSlugSchema } from "@/lib/composio"
@@ -27,6 +27,7 @@ import {
   type SetupAnswers,
 } from "@/lib/quick-setup"
 import { quickSetupSchema, type QuickSetupInput } from "@/lib/quick-setup-input"
+import { setupOpening } from "@/lib/quick-setup-opening"
 import { ROUTINE_LIMITS } from "@/lib/routine-policy"
 import { createRoutine } from "@/lib/routines"
 import { provisionTeammate } from "@/lib/teammates"
@@ -166,7 +167,11 @@ export type SetupResult =
 export async function completeQuickSetup(
   caller: Caller,
   input: QuickSetupInput,
-  steps = { saveProfile, embedText }
+  steps: {
+    saveProfile: typeof saveProfile
+    embedText: typeof embedText
+    connections?: typeof setupAppConnections
+  } = { saveProfile, embedText }
 ): Promise<SetupResult> {
   const { userId } = caller
   const { answers, bot, requestId, timezone } = quickSetupSchema.parse(input)
@@ -176,13 +181,27 @@ export async function completeQuickSetup(
     botId: `bot_quick_${operation}`,
     chatId: `chat_quick_${operation}`,
   }
+  const warnings: string[] = []
+  const cards = await (steps.connections ?? setupAppConnections)(
+    userId,
+    answers.apps.map((app) => app.slug)
+  ).catch((error) => {
+    Sentry.captureException(error, { tags: { surface: "quick-setup" } })
+    warnings.push(
+      "Couldn't check app connections. Ask your bot to connect them in chat."
+    )
+    return []
+  })
   let created
   try {
     created = await provisionTeammate(
       userId,
       { ...bot, avatar: setupBot(answers).avatar },
       ids,
-      { computer: false }
+      {
+        computer: false,
+        opening: setupOpening({ ...bot, id: ids.botId }, cards),
+      }
     )
   } catch (error) {
     if (error instanceof Error) {
@@ -199,7 +218,6 @@ export async function completeQuickSetup(
   }
 
   // A saved bot is usable even if an optional provider is unavailable.
-  const warnings: string[] = []
   async function optional(label: string, work: () => Promise<void>) {
     try {
       await work()

@@ -162,3 +162,89 @@ test("profile and memory provider failures leave a usable on-demand bot. Free ca
   assert.deepEqual(await create("fourth"), { ok: false, reason: "bots" })
   assert.equal((await db.query.routines.findMany()).length, 1)
 })
+
+test("setup saves connection cards with the reviewed request and waits for a reply, including on retry", async () => {
+  const { completeQuickSetup } = await import("../services/quick-setup")
+  const { loadTranscript, startChatSession, findChat } =
+    await import("../services/chats")
+  const { db } = await import("../db")
+  const { accountPlans } = await import("../db/schema")
+  const owner = { ...caller, userId: "setup-card-owner" }
+  await db
+    .insert(accountPlans)
+    .values({ userId: owner.userId, tier: "free", checkedAt: new Date() })
+  const apps = ["firecrawl", "gmail"].map((slug) => ({
+    slug,
+    name: "Not the catalog name",
+    noAuth: true,
+  }))
+  const request = {
+    ...input,
+    answers: { ...answers, apps, frequency: "ask" as const },
+  }
+  const steps = {
+    async saveProfile() {},
+    async embedText() {
+      return Array.from({ length: 1024 }, () => 0.01)
+    },
+    async connections(userId: string, slugs: string[]) {
+      assert.equal(userId, owner.userId)
+      assert.deepEqual(slugs, ["firecrawl", "gmail"])
+      return [
+        {
+          toolkit: "firecrawl",
+          name: "Firecrawl",
+          logo: null,
+          state: "connect" as const,
+        },
+        {
+          toolkit: "gmail",
+          name: "Gmail",
+          logo: null,
+          state: "connect" as const,
+        },
+      ]
+    },
+  }
+  const result = await completeQuickSetup(owner, request, steps)
+  assert.ok(result.ok)
+  const { chatId } = result
+  const chat = await findChat(owner.userId, chatId)
+  assert.match(chat?.lastMessagePreview ?? "", /Connect Firecrawl/)
+  await assert.rejects(loadTranscript(caller.userId, chatId), /Chat not found/)
+  const { messages } = await loadTranscript(owner.userId, chatId)
+  assert.equal(messages.length, 2)
+  assert.match(messages[0].metadata?.displayPrompt ?? "", /first task as Milo/)
+  assert.equal(messages[1].metadata?.botId, chat?.bots[0].id)
+  const cards = messages[1].parts.filter((part) => part.type === "tool-askUser")
+  assert.deepEqual(
+    cards.map((card) => card.output?.appConnection?.name),
+    ["Gmail", "Firecrawl"]
+  )
+  assert.notEqual(cards[0].toolCallId, cards[1].toolCallId)
+  assert.equal(JSON.stringify(messages).includes("Not the catalog name"), false)
+  assert.deepEqual(
+    await completeQuickSetup(owner, request, {
+      ...steps,
+      connections: async () => [],
+    }),
+    result
+  )
+  assert.deepEqual(
+    (await loadTranscript(owner.userId, chatId)).messages,
+    messages
+  )
+  const starts = mock.method(sessions, "start", async () => ({
+    publicAccessToken: "test-token",
+  }))
+  const posts = mock.method(globalThis, "fetch", async () =>
+    assert.fail("unexpected dispatch")
+  )
+  try {
+    await startChatSession(owner, { chatId, clientData: {} })
+    assert.equal(starts.mock.callCount(), 1)
+    assert.equal(posts.mock.callCount(), 0)
+  } finally {
+    mock.restoreAll()
+  }
+})

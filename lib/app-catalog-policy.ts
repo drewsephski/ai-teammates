@@ -13,6 +13,7 @@ export const toolkitSlugPattern = /^[a-z0-9][a-z0-9_-]{0,99}$/
 export type ToolkitAuth = {
   noAuth?: boolean
   managedSchemes?: string[]
+  authSchemes?: string[]
   // The project has its own auth config for this toolkit
   projectConfigured: boolean
 }
@@ -22,6 +23,8 @@ export function isConnectable(auth: ToolkitAuth) {
   return (
     auth.noAuth === true ||
     (auth.managedSchemes?.length ?? 0) > 0 ||
+    // Hosted Connect collects the user's key even without managed OAuth.
+    auth.authSchemes?.includes("API_KEY") === true ||
     auth.projectConfigured
   )
 }

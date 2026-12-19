@@ -5,6 +5,7 @@ import {
   findApps,
   prepareAppConnection,
   resetAppCatalogCache,
+  setupAppConnections,
   type AppCatalogDeps,
 } from "../lib/app-catalog"
 import { APP_AUTH_CACHE_MS, MAX_CATALOG_PAGE } from "../lib/app-catalog-policy"
@@ -376,5 +377,78 @@ test("an app that is connected and not limited is still refused", async () => {
       value
     ),
     /already connected/
+  )
+})
+
+test("setup offers hosted API keys and OAuth in order, skipping unknown, public and connected apps", async () => {
+  const { value, calls } = deps({
+    getToolkitAuth: async () =>
+      new Map([
+        [
+          "firecrawl",
+          {
+            name: "Firecrawl",
+            authSchemes: ["API_KEY"],
+            managedSchemes: [],
+            logo: "http://unsafe",
+          },
+        ],
+        ["gmail", { name: "Gmail", managedSchemes: ["OAUTH2"] }],
+        ["slack", { name: "Slack", managedSchemes: ["OAUTH2"] }],
+        ["public", { name: "Public", noAuth: true }],
+      ]),
+    connected: [{ toolkit: "slack", id: "account" }],
+  })
+  const cards = await setupAppConnections(
+    "u",
+    ["firecrawl", "unknown", "public", "gmail", "firecrawl", "slack"],
+    value
+  )
+  assert.deepEqual(cards, [
+    { toolkit: "firecrawl", name: "Firecrawl", state: "connect", logo: null },
+    { toolkit: "gmail", name: "Gmail", state: "connect", logo: null },
+  ])
+  assert.equal(calls.project, 0)
+  assert.equal(
+    (
+      await prepareAppConnection(
+        "u",
+        { toolkit: "firecrawl", name: "untrusted" },
+        value
+      )
+    ).name,
+    "Firecrawl"
+  )
+})
+
+test("setup preserves reconnect and plan limits and skips unsupported custom auth", async () => {
+  const { value } = deps({
+    plan: "free",
+    connected: ["gmail", "a", "b"].map((toolkit) => ({ toolkit, id: toolkit })),
+    limitedToolkits: async () => new Set(["gmail"]),
+    getToolkitAuth: async () =>
+      new Map([
+        ["gmail", { name: "Gmail", managedSchemes: ["OAUTH2"] }],
+        ["firecrawl", { name: "Firecrawl", authSchemes: ["API_KEY"] }],
+        ["custom", { name: "Custom", authSchemes: ["OAUTH2"] }],
+      ]),
+  })
+  assert.deepEqual(
+    await setupAppConnections("u", ["gmail", "custom", "firecrawl"], value),
+    [
+      {
+        toolkit: "gmail",
+        name: "Gmail",
+        state: "connect",
+        logo: null,
+        reconnect: true,
+      },
+      {
+        toolkit: "firecrawl",
+        name: "Firecrawl",
+        state: "planLimit",
+        logo: null,
+      },
+    ]
   )
 })

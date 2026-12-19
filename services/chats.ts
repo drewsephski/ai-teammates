@@ -17,6 +17,7 @@ import {
   sidebarPreferences,
   type GroupChatInsert,
 } from "@/db/schema"
+import { firstSetupTask } from "@/lib/quick-setup-opening"
 import { postChatMessage } from "@/lib/chat-dispatch"
 import { chatTranscriptStorage } from "@/lib/chat-transcript-storage"
 import { delegationSourceId } from "@/lib/chat-origin"
@@ -176,15 +177,10 @@ export async function startChatSession(
     // reviewed task, so the normal proposal must never race it on preload.
     if (owned.id.startsWith("chat_quick_") && owned.bots[0].setupComplete) {
       const bot = owned.bots[0]
-      const sent = await postChatMessage(
-        owned.id,
-        {
-          id: `quick_${bot.id}`,
-          displayPrompt: `Run my first task as ${bot.name} and show me the result here.`,
-          text: `Run my first task now: ${bot.job}. Follow your instructions, do the work and show me the result here. Ask for missing access or details only if needed. Do not schedule another routine.`,
-        },
-        { botId: bot.id, once: true }
-      )
+      const sent = await postChatMessage(owned.id, firstSetupTask(bot), {
+        botId: bot.id,
+        once: true,
+      })
       if (!sent?.publicAccessToken) throw new Error("Couldn't reach the bot")
       Sentry.logger?.info("first_run_started", { "bot.id": bot.id })
       return { publicAccessToken: sent.publicAccessToken }
@@ -204,7 +200,7 @@ export async function startChatSession(
     clientData: params.clientData,
   })
 
-  Sentry.logger.info("Chat session started", { "chat.id": params.chatId })
+  Sentry.logger?.info("Chat session started", { "chat.id": params.chatId })
 
   return session
 }
@@ -409,7 +405,7 @@ export async function loadTranscript(userId: string, chatId: string) {
 
   const transcript = await loadStoredTranscript({ chatId })
 
-  // Stored untyped, but only this agent ever writes it
+  // Stored untyped, but validated on load, including setup cards
   return { ...transcript, messages: transcript.messages as ChatUIMessage[] }
 }
 

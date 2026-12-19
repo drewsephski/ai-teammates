@@ -82,3 +82,15 @@ test("instructions name the cards, and stay quiet once an app is connected", () 
   assert.equal(appIntentInstructions(intent, new Set(["outlook"])), undefined)
   assert.equal(appIntentInstructions(undefined, new Set()), undefined)
 })
+
+test("after a connection problem a named app follow-up suggests a card", () => {
+  for (const toolkit of ["firecrawl", "gmail"]) {
+    const instruction = appIntentInstructions(
+      appIntent("what about " + toolkit),
+      new Set()
+    )
+    assert.ok(instruction)
+    assert.ok(instruction.includes('"toolkit":"' + toolkit + '"'))
+    assert.match(instruction, /follow-up/)
+  }
+})
