@@ -47,7 +47,7 @@ test("presets still resolve and unknown ids don't", () => {
     const role = findStartingRole(preset.id)
     assert.equal(role?.name, preset.name)
     assert.equal(role?.instructions, preset.instructions)
-    assert.equal(role?.avatar, undefined)
+    assert.equal(role?.avatar, preset.avatar)
   }
   assert.equal(findStartingRole("nope"), undefined)
   assert.equal(findBotTemplate("research"), undefined)

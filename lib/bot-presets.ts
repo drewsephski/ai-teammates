@@ -25,6 +25,7 @@ export const botPresets = [
   {
     id: fantasyFootballPresetId,
     name: "Fantasy Coach",
+    avatar: "blob:squircle:5",
     summary: "Review and manage your ESPN fantasy football lineup.",
     job: "Fantasy football manager",
     label: "Fantasy football",
@@ -46,6 +47,7 @@ export const botPresets = [
   {
     id: "competitor-reviews",
     name: "Rival",
+    avatar: "blob:hex:0",
     summary: "Spot what customers hate about your competitors.",
     job: "Competitor review analyst",
     label: "Competitor reviews",
@@ -65,6 +67,7 @@ export const botPresets = [
   {
     id: "roof-radar",
     name: "Roof Radar",
+    avatar: "blob:shield:4",
     summary: "Find homes the hail just hit.",
     job: "Storm lead researcher",
     label: "Roof Radar",
@@ -84,6 +87,7 @@ export const botPresets = [
   {
     id: "fly-in",
     name: "Hover",
+    avatar: "blob:dome:1",
     summary: "Turn any address into a drone-style fly-in video.",
     job: "Fly-in video producer",
     label: "Home fly-in",
@@ -101,6 +105,7 @@ export const botPresets = [
   {
     id: "research",
     name: "Scout",
+    avatar: "blob:capsule:8",
     summary: "Research questions and compare sources.",
     job: "Research assistant",
     label: "Research",
@@ -118,6 +123,7 @@ export const botPresets = [
   {
     id: "code",
     name: "Patch",
+    avatar: "blob:crystal:2",
     summary: "Review code and investigate bugs.",
     job: "Code reviewer",
     label: "Code review",
@@ -135,6 +141,7 @@ export const botPresets = [
   {
     id: "writing",
     name: "Quill",
+    avatar: "blob:cloud:3",
     summary: "Write, edit, and sharpen your copy.",
     job: "Writing editor",
     label: "Writing",
@@ -152,6 +159,7 @@ export const botPresets = [
   {
     id: "learning",
     name: "Sage",
+    avatar: "blob:egg:5",
     summary: "Explain ideas and build practice exercises.",
     job: "Tutor",
     label: "Learning",
@@ -169,6 +177,7 @@ export const botPresets = [
   {
     id: "planning",
     name: "Atlas",
+    avatar: "blob:wedge:0",
     summary: "Turn goals into practical next steps.",
     job: "Project planner",
     label: "Planning",
@@ -186,6 +195,7 @@ export const botPresets = [
   {
     id: "data",
     name: "Lens",
+    avatar: "blob:gem:4",
     summary: "Analyze data and explain what matters.",
     job: "Data analyst",
     label: "Data analysis",
@@ -205,6 +215,7 @@ export const botPresets = [
   {
     id: "follow-up",
     name: "Relay",
+    avatar: "blob:pebble:1",
     summary: "Catch client threads that went quiet.",
     job: "Client follow-up assistant",
     label: "Client follow-up",
@@ -222,6 +233,7 @@ export const botPresets = [
   {
     id: "scope",
     name: "Margin",
+    avatar: "blob:arch:8",
     summary: "Spot client requests outside the agreed scope.",
     job: "Scope tracker",
     label: "Scope watch",

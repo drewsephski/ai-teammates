@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { ChatAvatar } from "@/components/chat-avatar"
 import { useCreateBot } from "@/components/create-bot-button"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -46,14 +47,13 @@ export function WorkspacePresets({ presetId }: { presetId?: BotPresetId }) {
               preset.id === presetId && "border-foreground/30 bg-muted/40"
             )}
           >
-            {pending && preset.id === creating ? (
-              <Spinner aria-hidden="true" className="size-4 shrink-0" />
-            ) : (
-              <preset.icon
-                aria-hidden="true"
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-            )}
+            <span className="grid size-10 shrink-0 place-items-center">
+              {pending && preset.id === creating ? (
+                <Spinner aria-hidden="true" className="size-4" />
+              ) : (
+                <ChatAvatar seed={preset.avatar} className="size-10" />
+              )}
+            </span>
             <span className="min-w-0 space-y-1">
               <span className="block text-sm font-medium">{preset.label}</span>
               <span className="block text-xs leading-relaxed font-normal text-muted-foreground">

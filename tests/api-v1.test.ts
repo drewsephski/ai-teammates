@@ -154,6 +154,10 @@ test("presets sent to the app keep their ids and leave out instructions and icon
     shown.map((preset) => preset.id),
     botPresets.map((preset) => preset.id)
   )
+  assert.deepEqual(
+    shown.map((preset) => preset.avatar),
+    botPresets.map((preset) => preset.avatar)
+  )
   for (const preset of shown) {
     assert.equal("instructions" in preset, false)
     assert.equal("icon" in preset, false)

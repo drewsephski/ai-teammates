@@ -1,6 +1,24 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { parseBotAvatar } from "../lib/bot-avatar"
 import { botPresets } from "../lib/bot-presets"
+
+test("starter avatars have distinct shapes and spread repeated colors apart", () => {
+  const shapes = new Set<string>()
+  const recentColors: string[] = []
+  for (const preset of botPresets) {
+    const avatar = parseBotAvatar(preset.avatar)
+    assert.ok(avatar, preset.id)
+    assert.ok(!shapes.has(avatar.shape), `${preset.id} repeats a shape`)
+    assert.ok(
+      !recentColors.includes(avatar.color),
+      `${preset.id} repeats a recent color`
+    )
+    shapes.add(avatar.shape)
+    recentColors.push(avatar.color)
+    if (recentColors.length > 6) recentColors.shift()
+  }
+})
 
 test("advanced presets preserve bounded configuration and carry authentication and action guidance into the real bot", () => {
   for (const preset of botPresets) {

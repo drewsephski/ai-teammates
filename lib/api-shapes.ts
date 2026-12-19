@@ -39,6 +39,7 @@ export function publicPreset(preset: (typeof botPresets)[number]) {
   return {
     id: preset.id,
     name: preset.name,
+    avatar: preset.avatar,
     label: preset.label,
     summary: preset.summary,
     job: preset.job,
