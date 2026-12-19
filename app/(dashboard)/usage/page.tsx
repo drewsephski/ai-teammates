@@ -18,13 +18,14 @@ import {
   freePlanIncludes,
   proTrial,
 } from "@/lib/marketing/site"
+import { getChatGPTStatus } from "@/services/chatgpt"
 import { getUsage } from "@/lib/usage"
 import { periodEndLabel } from "@/lib/usage-notice"
 import { ChatGPTPlanCard } from "@/components/chatgpt-plan-card"
 import { recordAIConsent } from "@/actions/ai-consent"
 import { AnthropicPermission } from "@/components/anthropic-permission"
 import { allowsAnthropic, consentVersionOf } from "@/lib/ai-consent"
-import { chatGPTAuthMessages } from "@/components/chatgpt-auth-option"
+import { chatGPTAuthMessage } from "@/components/chatgpt-auth-option"
 
 const hours = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 })
 
@@ -65,18 +66,44 @@ function UsageMeter({
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ chatgpt?: string }>
+  searchParams: Promise<{ chatgpt?: string; view?: string }>
 }) {
   const { userId } = await auth.protect()
 
-  const [usage, params, user] = await Promise.all([
+  const [usage, params, user, chatGPT] = await Promise.all([
     // Fresh from Clerk: this is where people look right after upgrading
     getUsage(userId, { fresh: true }),
     searchParams,
     currentUser().catch(() => null),
+    getChatGPTStatus(userId),
   ])
 
+  // Keep the companion app's browser flow focused on the signed-in
+  // account, even when its session differs from the one in the app.
+  if (params.view === "chatgpt") {
+    return (
+      <section className="mx-auto flex max-w-xl flex-col gap-5 px-5 py-8">
+        <h1 className="text-xl font-medium">Connect ChatGPT to Krafty</h1>
+        {user?.id === userId && user.primaryEmailAddress ? (
+          <>
+            <p className="text-sm wrap-anywhere">
+              You’re signed in as {user.primaryEmailAddress.emailAddress}. Check
+              that this matches your account in the Krafty app before
+              connecting.
+            </p>
+            <ChatGPTPlanCard status={chatGPT} returned={false} />
+          </>
+        ) : (
+          <p role="alert">
+            Couldn’t verify your Krafty email. Refresh to try again.
+          </p>
+        )}
+      </section>
+    )
+  }
+
   const { period, used, limits } = usage
+  const authMessage = chatGPTAuthMessage(params.chatgpt)
 
   return (
     <section>
@@ -116,17 +143,12 @@ export default async function Page({
           </p>
         </div>
         <div className="flex flex-col gap-5">
-          {params.chatgpt && chatGPTAuthMessages[params.chatgpt] && (
+          {authMessage && (
             <p
               role="alert"
               className="rounded-xl border border-destructive/30 p-4 text-sm"
             >
-              {chatGPTAuthMessages[params.chatgpt]}
-            </p>
-          )}
-          {params.chatgpt === "connected" && (
-            <p role="status" className="text-sm">
-              ChatGPT account connected.
+              {authMessage}
             </p>
           )}
           <UsageMeter
@@ -154,7 +176,7 @@ export default async function Page({
               />
             ))}
         </div>
-        {usage.tier === "free" && (
+        {usage.tier === "free" && !params.chatgpt && (
           <Link
             href="/pricing"
             className={buttonVariants({ className: "self-start" })}
@@ -170,7 +192,10 @@ export default async function Page({
               : null
           }
         />
-        <ChatGPTPlanCard />
+        <ChatGPTPlanCard
+          status={chatGPT}
+          returned={params.chatgpt === "connected"}
+        />
       </div>
     </section>
   )

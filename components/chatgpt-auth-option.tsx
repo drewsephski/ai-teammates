@@ -3,7 +3,7 @@ import Link from "next/link"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { chatGPTConfig } from "@/lib/chatgpt-config"
 
-export const chatGPTAuthMessages: Record<string, string> = {
+const chatGPTAuthMessages: Record<string, string> = {
   unavailable:
     "ChatGPT sign-in is not available yet. Use another sign-in option to continue.",
   failed: "ChatGPT sign-in could not be completed. Please try again.",
@@ -16,6 +16,13 @@ export const chatGPTAuthMessages: Record<string, string> = {
     "This ChatGPT account is already linked to a different account. Reconnect the ChatGPT account you previously linked.",
 }
 
+export function chatGPTAuthMessage(result?: string) {
+  return typeof result === "string" &&
+    Object.hasOwn(chatGPTAuthMessages, result)
+    ? chatGPTAuthMessages[result]
+    : null
+}
+
 export function ChatGPTAuthOption({
   intent,
   result,
@@ -24,6 +31,7 @@ export function ChatGPTAuthOption({
   result?: string
 }) {
   const config = chatGPTConfig()
+  const message = chatGPTAuthMessage(result)
   return (
     <div className="flex w-full flex-col gap-3">
       <div
@@ -34,16 +42,17 @@ export function ChatGPTAuthOption({
         or
         <span className="h-px flex-1 bg-border" />
       </div>
-      {result && chatGPTAuthMessages[result] && (
+      {message && (
         <p
           role="alert"
           className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm"
         >
-          {chatGPTAuthMessages[result]}
+          {message}
         </p>
       )}
       {config ? (
         <a
+          data-oai-siwc-button=""
           href={`/api/chatgpt/start?intent=${intent}`}
           className={buttonVariants({
             variant: "outline",
@@ -59,7 +68,9 @@ export function ChatGPTAuthOption({
       )}
       <p className="text-center text-xs leading-relaxed text-muted-foreground">
         {config?.planUsageEnabled
-          ? "Optionally use your eligible ChatGPT plan for replies without spending your Krafty AI allowance."
+          ? intent === "sign-up"
+            ? "If you grant plan access, your new account will use your eligible ChatGPT plan for replies. You can change this in Usage."
+            : "Sign in with ChatGPT. You can connect your plan for replies in Usage."
           : config
             ? "Sign in to Krafty with your ChatGPT account. Subscription-backed replies are not available yet."
             : "Connect your ChatGPT account when this sign-in option becomes available."}

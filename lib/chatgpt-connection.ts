@@ -73,6 +73,7 @@ export async function getChatGPTStatus(userId: string) {
       enabled: true,
       scopes: true,
       model: true,
+      accessToken: true,
       expiresAt: true,
       refreshToken: true,
     },
@@ -81,22 +82,24 @@ export async function getChatGPTStatus(userId: string) {
     !!config &&
     row?.clientId === config.clientId &&
     row.issuer === CHATGPT_ISSUER
+  const hasGrant = !!row && hasChatGPTPlanGrant(row.scopes)
+  const authorized = !!(
+    matchesClient &&
+    config.planUsageEnabled &&
+    hasGrant &&
+    (row.refreshToken ||
+      (row.accessToken &&
+        row.expiresAt &&
+        row.expiresAt.getTime() > Date.now() + 60_000))
+  )
   return {
     available: !!config,
     planAvailable: !!config?.planUsageEnabled,
     connected: !!row,
     enabled: row?.enabled ?? false,
-    authorized:
-      !!row &&
-      matchesClient &&
-      hasChatGPTPlanGrant(row.scopes) &&
-      !!config?.planUsageEnabled,
-    needsReconnect:
-      !!row &&
-      ((row.enabled && (!matchesClient || !hasChatGPTPlanGrant(row.scopes))) ||
-        (hasChatGPTPlanGrant(row.scopes) &&
-          !row.refreshToken &&
-          (!row.expiresAt || row.expiresAt.getTime() <= Date.now() + 60_000))),
+    authorized,
+    hasCredentials: !!(row?.refreshToken || row?.accessToken),
+    needsReconnect: !!(row?.enabled || hasGrant) && !authorized,
     email: row?.email ?? null,
     name: row?.name ?? null,
     model: row?.model ?? null,
@@ -199,7 +202,7 @@ export async function disconnectChatGPT(userId: string) {
     const row = await db.query.chatgptConnections.findFirst({
       where: eq(chatgptConnections.userId, userId),
     })
-    let revoked = !row?.refreshToken
+    let revoked = !row?.refreshToken && !row?.accessToken
     if (row?.refreshToken && config && row.clientId === config.clientId) {
       try {
         const metadata = await chatGPTDiscovery()

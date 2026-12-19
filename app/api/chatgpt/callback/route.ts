@@ -6,14 +6,21 @@ import {
   chatGPTCookieName,
   completeChatGPTAuth,
 } from "@/lib/chatgpt-auth"
+import { publicOrigin } from "@/lib/api-response"
 import { chatGPTConfig } from "@/lib/chatgpt-config"
 import { encryptChatGPTValue } from "@/lib/chatgpt-crypto"
 
 export async function GET(request: NextRequest) {
   const config = chatGPTConfig()
+  const origin = publicOrigin(request.headers)
   if (!config)
     return NextResponse.redirect(
-      new URL("/sign-in?chatgpt=unavailable", request.url)
+      new URL("/sign-in?chatgpt=unavailable", origin)
+    )
+  if (origin !== config.origin)
+    return NextResponse.json(
+      { error: "Invalid callback origin." },
+      { status: 400 }
     )
   const { userId } = await auth()
   let response: NextResponse
@@ -25,7 +32,9 @@ export async function GET(request: NextRequest) {
     )
     response = NextResponse.redirect(
       new URL(
-        result.ticket ? "/auth/chatgpt/complete" : "/usage?chatgpt=connected",
+        result.ticket
+          ? "/auth/chatgpt/complete"
+          : "/usage?chatgpt=connected#chatgpt-plan",
         config.origin
       )
     )

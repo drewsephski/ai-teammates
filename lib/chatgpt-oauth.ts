@@ -147,10 +147,12 @@ export async function chatGPTAuthorizationUrl(input: {
   state: string
   nonce: string
   challenge: string
+  requestPlan: boolean
   reconsent?: boolean
 }) {
   const config = requireChatGPTConfig()
   const metadata = await chatGPTDiscovery()
+  const requestPlan = input.requestPlan && config.planUsageEnabled
   const url = new URL(metadata.authorization_endpoint)
   url.search = new URLSearchParams({
     client_id: config.clientId,
@@ -160,7 +162,7 @@ export async function chatGPTAuthorizationUrl(input: {
       "openid",
       "profile",
       "email",
-      ...(config.planUsageEnabled
+      ...(requestPlan
         ? ["offline_access", "resource.invoke", CHATGPT_PLAN_SCOPE]
         : []),
     ].join(" "),
@@ -169,7 +171,7 @@ export async function chatGPTAuthorizationUrl(input: {
     code_challenge: input.challenge,
     code_challenge_method: "S256",
     ...(input.reconsent && { prompt: "consent" }),
-    ...(config.planUsageEnabled && { resource: CHATGPT_RESOURCE }),
+    ...(requestPlan && { resource: CHATGPT_RESOURCE }),
   }).toString()
   return url
 }

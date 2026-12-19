@@ -51,6 +51,7 @@ const jwk = {
   use: "sig",
 }
 let nonce = ""
+let requestPlan = false
 let scopes =
   "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 let refreshes = 0
@@ -90,7 +91,12 @@ globalThis.fetch = async (input, init) => {
     if (url.pathname.endsWith("/token")) {
       const params = new URLSearchParams(await request.text())
       assert.equal(params.get("client_id"), clientId)
-      assert.equal(params.get("resource"), "https://api.openai.com/v1")
+      assert.equal(
+        params.get("resource"),
+        params.get("grant_type") === "refresh_token" || requestPlan
+          ? "https://api.openai.com/v1"
+          : null
+      )
       if (params.get("grant_type") === "refresh_token") {
         refreshes++
         if (rejectRefresh)
@@ -210,12 +216,14 @@ globalThis.fetch = async (input, init) => {
 const { completeChatGPTAuth, startChatGPTAuth } =
   await import("../lib/chatgpt-auth")
 
-async function attempt(signedIn = true) {
+async function attempt(signedIn = true, signup = false) {
   const result = await startChatGPTAuth(
-    signedIn ? "connect" : "sign-in",
+    signedIn ? "connect" : signup ? "sign-up" : "sign-in",
     signedIn ? userId : null
   )
   const authUrl = new URL(result.url)
+  requestPlan = signedIn || signup
+  assert.equal(authUrl.searchParams.has("resource"), requestPlan)
   nonce = authUrl.searchParams.get("nonce")!
   const state = authUrl.searchParams.get("state")!
   attempts.push(hashChatGPTValue(state))
@@ -400,7 +408,7 @@ try {
 
   subject = "fixture-new-subject"
   expectedTicketUserId = newUserId
-  const signup = await attempt(false)
+  const signup = await attempt(false, true)
   await completeChatGPTAuth(signup.callback, signup.browserBinding, null)
   assert.equal(createdUsers, 1)
   const createdConnection = await db.query.chatgptConnections.findFirst({

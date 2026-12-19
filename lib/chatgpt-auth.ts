@@ -28,6 +28,7 @@ const attemptSchema = z.object({
   verifier: z.string(),
   nonce: z.string(),
   userId: z.string().nullable(),
+  requestPlan: z.boolean(),
   intent: z.enum(["sign-in", "sign-up", "connect"]),
 })
 export type ChatGPTIntent = z.infer<typeof attemptSchema>["intent"]
@@ -51,13 +52,15 @@ export async function startChatGPTAuth(
   userId: string | null
 ) {
   const config = requireChatGPTConfig()
-  if (intent === "connect" && !userId) throw new ChatGPTAuthError("failed")
+  if ((intent === "connect") !== !!userId) throw new ChatGPTAuthError("failed")
   const state = randomChatGPTValue()
   const browserBinding = randomChatGPTValue()
   const verifier = randomChatGPTValue()
   const nonce = randomChatGPTValue()
   const id = hashChatGPTValue(state)
+  const requestPlan = config.planUsageEnabled && intent !== "sign-in"
   const url = await chatGPTAuthorizationUrl({
+    requestPlan,
     state,
     nonce,
     challenge: hashChatGPTValue(verifier),
@@ -70,7 +73,7 @@ export async function startChatGPTAuth(
     id,
     browserHash: hashChatGPTValue(browserBinding),
     payload: encryptChatGPTValue(
-      JSON.stringify({ verifier, nonce, userId, intent }),
+      JSON.stringify({ verifier, nonce, userId, intent, requestPlan }),
       `chatgpt:attempt:${id}`,
       config.encryptionKey
     ),
@@ -191,7 +194,7 @@ export async function completeChatGPTAuth(
       code,
       code_verifier: transaction.verifier,
       redirect_uri: config.redirectUri,
-      ...(config.planUsageEnabled && { resource: CHATGPT_RESOURCE }),
+      ...(transaction.requestPlan && { resource: CHATGPT_RESOURCE }),
     })
   )
   if (!tokens.id_token) throw new ChatGPTAuthError("failed")
@@ -211,13 +214,15 @@ export async function completeChatGPTAuth(
         existing.issuer !== CHATGPT_ISSUER)
     )
       throw new ChatGPTAuthError("already_linked")
+    // An identity-only login does not request, replace or restore plan credentials.
+    if (existing && !transaction.requestPlan) return
     const data = {
       issuer: CHATGPT_ISSUER,
       clientId: config.clientId,
       subject: identity.subject,
       email: identity.email,
       name: identity.name,
-      ...protectedChatGPTTokens(userId, tokens),
+      ...protectedChatGPTTokens(userId, transaction.requestPlan ? tokens : {}),
     }
     // Sign-in preserves the saved funding choice. Losing a grant must not
     // silently switch a subscription-backed account to app-funded requests.

@@ -31,6 +31,10 @@ export async function getUsageSummary(userId: string) {
       available: chatGPT.available,
       planAvailable: chatGPT.planAvailable,
       needsReconnect: chatGPT.needsReconnect,
+      authorized: chatGPT.authorized,
+      connected: chatGPT.connected,
+      hasCredentials: chatGPT.hasCredentials,
+      model: chatGPT.model,
     },
   }
 }
