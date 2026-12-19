@@ -81,6 +81,7 @@ export default async function Page({
     <ChatActivityProvider key={chat.id}>
       <DesktopPanelProvider key={chat.id} chatId={chat.id}>
         <BotSettingsProvider
+          documents
           defaultOpen={(await searchParams).settings === "fantasy-football"}
         >
           {/* The group sizes itself to its parent, so the viewport height goes here */}

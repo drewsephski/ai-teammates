@@ -1081,3 +1081,75 @@ test("worker preferences respect chat ownership, temporary chats and the current
     timezone: "America/Chicago",
   })
 })
+
+test("documents are private to their owner and bot, including retries and deletes", async () => {
+  const docs = await import("../services/bot-documents")
+  const input = {
+    requestId: "notes",
+    title: "  Notes  ",
+    body: "# Notes\n\n- [ ] Task  \n",
+  }
+  const first = await docs.createDocument(A, "bot_a1", input)
+  assert.equal(first.title, "Notes")
+  assert.equal(first.body, input.body)
+  assert.equal("userId" in first, false)
+  await rejects(docs.listDocuments(B, "bot_a1"), /Bot not found/)
+  await rejects(docs.createDocument(B, "bot_a1", input), /Bot not found/)
+  const edit = { revision: 1, title: "Decisions", body: "Approved" }
+  for (const [userId, botId] of [
+    [B, "bot_a1"],
+    [B, "bot_b1"],
+    [A, "bot_a2"],
+  ]) {
+    await rejects(
+      docs.getDocument(userId, botId, first.id),
+      /Document not found/
+    )
+    await rejects(
+      docs.updateDocument(userId, botId, first.id, edit),
+      /Document not found/
+    )
+    await rejects(
+      docs.deleteDocument(userId, botId, first.id, 1),
+      /Document not found/
+    )
+  }
+  const updated = await docs.updateDocument(A, "bot_a1", first.id, edit)
+  assert.equal(updated?.revision, 2)
+  assert.deepEqual(await docs.createDocument(A, "bot_a1", input), updated)
+  assert.deepEqual(
+    await docs.updateDocument(A, "bot_a1", first.id, edit),
+    updated
+  )
+  assert.equal(
+    await docs.updateDocument(A, "bot_a1", first.id, {
+      ...edit,
+      body: "stale",
+    }),
+    null
+  )
+  assert.equal(await docs.deleteDocument(A, "bot_a1", first.id, 1), false)
+  assert.deepEqual(await docs.getDocument(A, "bot_a1", first.id), updated)
+  const list = await docs.listDocuments(A, "bot_a1")
+  assert.equal(list.length, 1)
+  assert.equal("body" in list[0], false)
+  assert.deepEqual(await docs.listDocuments(A, "bot_a2"), [])
+  assert.equal(await docs.deleteDocument(A, "bot_a1", first.id, 2), true)
+  await rejects(docs.getDocument(A, "bot_a1", first.id), /Document not found/)
+})
+
+test("bot deletion cascades to its documents and invalid writes don't persist", async () => {
+  const docs = await import("../services/bot-documents")
+  const botId = "bot_docs"
+  await db
+    .insert(schema.bots)
+    .values({ id: botId, userId: A, name: "Test", job: "Writer" })
+  const input = { requestId: "notes", title: "", body: "## Meeting notes" }
+  for (const body of ["a".repeat(20001), "a\0b", "\ud800"]) {
+    await assert.rejects(docs.createDocument(A, botId, { ...input, body }))
+  }
+  const doc = await docs.createDocument(A, botId, input)
+  assert.equal(doc.title, "Meeting notes")
+  await db.delete(schema.bots).where(eq(schema.bots.id, botId))
+  await rejects(docs.getDocument(A, botId, doc.id), /Document not found/)
+})

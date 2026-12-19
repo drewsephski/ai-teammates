@@ -69,6 +69,64 @@ export const bots = pgTable(
   ]
 )
 
+// Personal documents belong to the bot, independent of any conversation,
+// memory settings or model context.
+export const botDocuments = pgTable(
+  "bot_documents",
+  {
+    id: text().primaryKey(),
+    userId: text().notNull(),
+    botId: text()
+      .notNull()
+      .references(() => bots.id, { onDelete: "cascade" }),
+    title: text().notNull(),
+    body: text().notNull(),
+    revision: integer().notNull().default(1),
+    updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("bot_documents_list_idx").on(
+      table.userId,
+      table.botId,
+      table.updatedAt
+    ),
+  ]
+)
+
+export const documentFieldsSchema = createInsertSchema(botDocuments, {
+  title: z
+    .string()
+    .trim()
+    .max(120, "Keep your title to 120 characters or fewer.")
+    .refine(
+      (value) => !value.includes("\0") && value.isWellFormed(),
+      "Remove invalid characters from your title."
+    ),
+  body: z
+    .string()
+    .max(20000, "Keep your document to 20,000 characters or fewer.")
+    .refine(
+      (value) => !value.includes("\0") && value.isWellFormed(),
+      "Remove invalid characters from your document."
+    ),
+}).pick({ title: true, body: true })
+export const documentCreateSchema = documentFieldsSchema.extend({
+  requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+})
+export const documentVersionSchema = z.object({
+  revision: z.int().positive().max(2147483646),
+})
+export const documentUpdateSchema = documentFieldsSchema.extend(
+  documentVersionSchema.shape
+)
+export type DocumentFields = z.infer<typeof documentFieldsSchema>
+export type DocumentCreate = z.infer<typeof documentCreateSchema>
+export type DocumentUpdate = z.infer<typeof documentUpdateSchema>
+export type BotDocument = Omit<
+  typeof botDocuments.$inferSelect,
+  "userId" | "botId"
+>
+
 export const chatKind = pgEnum("chat_kind", ["direct", "group"])
 
 // Permission is written only by the authenticated settings endpoint, never

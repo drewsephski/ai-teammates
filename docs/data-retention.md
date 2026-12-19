@@ -6,7 +6,7 @@ and for how long. Last checked October 18, 2026, against `@trigger.dev/sdk`
 
 ## Removed when deletion completes
 
-- **Neon:** bots and their routines, approvals, approval rules and For you items
+- **Neon:** bots and their documents, routines, approvals, approval rules and For you items
   (by cascade), direct and group chats with their members, **conversation
   history** (`chat_transcripts`, which cascades with each chat), memories and
   memory events, user settings, For you scans, sidebar preferences, connector
@@ -19,6 +19,11 @@ and for how long. Last checked October 18, 2026, against `@trigger.dev/sdk`
   Trigger.dev" below). Last, the Clerk user is deleted, which ends every session.
 - Deleting a single chat or bot also deletes that chat's history and sealing
   key, since they cascade from `chats`, and erases its Trigger.dev session.
+
+Documents (`bot_documents`) belong to a bot. Saving a reply creates an independent
+copy. Clearing the conversation leaves that copy in place. Deleting a document,
+its bot, or its account removes it. Documents are excluded from model context and
+memory. Pending edits are held in the current tab until saved or discarded.
 
 ## Reporting capability dependency (separate candidate)
 

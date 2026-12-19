@@ -64,8 +64,8 @@ function BotDeleteDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {bot.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            This deletes the bot and your chat with it, and removes it from
-            group chats. It can&apos;t be undone.
+            This permanently deletes the bot, your chat with it, and all docs
+            saved with it. The bot will also leave your group chats.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

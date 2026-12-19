@@ -1,6 +1,15 @@
 "use client"
 
-import { createContext, useContext, useState, type ReactNode } from "react"
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react"
+import dynamic from "next/dynamic"
+import { nanoid } from "nanoid"
+import { BotDocs } from "@/components/bot-documents/context"
 import { XIcon } from "lucide-react"
 import type { Bot } from "@/db/schema"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -16,8 +25,11 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 
+const DocumentsPanel = dynamic(() => import("@/components/bot-documents/panel"))
+type DocsView = { key: string; reply?: string }
 type SettingsContext = {
   open: boolean
+  docs: DocsView | null
   show: () => void
   close: (restoreFocus?: boolean) => void
 }
@@ -30,34 +42,68 @@ export function useBotSettings() {
 export function BotSettingsProvider({
   children,
   defaultOpen = false,
+  documents = false,
 }: {
   children: ReactNode
   defaultOpen?: boolean
+  documents?: boolean
 }) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [panel, setPanel] = useState<"settings" | DocsView | null>(
+    defaultOpen ? "settings" : null
+  )
   const desktop = useDesktopPanel()
+  const docs = panel === "settings" ? null : panel
+  const closeDesktop = desktop.close
+  const controls = useMemo(
+    () =>
+      documents
+        ? {
+            open: !!docs,
+            show(reply?: string) {
+              closeDesktop()
+              setPanel({ key: nanoid(), reply })
+            },
+            close() {
+              setPanel(null)
+              document.getElementById("bot-docs-trigger")?.focus()
+            },
+          }
+        : null,
+    [documents, docs, closeDesktop]
+  )
   return (
     <Settings
       value={{
-        open,
+        open: panel === "settings",
+        docs,
         show: () => {
           desktop.close()
-          setOpen(true)
+          setPanel("settings")
         },
         close: (restoreFocus = true) => {
-          setOpen(false)
+          setPanel(null)
           if (restoreFocus)
             document.getElementById("bot-settings-trigger")?.focus()
         },
       }}
     >
-      {children}
+      <BotDocs value={controls}>{children}</BotDocs>
     </Settings>
   )
 }
 export function BotSettingsPanel({ bot }: { bot: Bot }) {
-  const { open, close } = useBotSettings()
+  const { open, close, docs } = useBotSettings()
   const mobile = useIsMobile()
+  if (docs)
+    return (
+      <DocumentsPanel
+        key={docs.key}
+        botId={bot.id}
+        name={bot.name}
+        reply={docs.reply}
+        mobile={mobile}
+      />
+    )
   if (!open) return null
   const form = (
     <BotSettingsForm key={bot.id} bot={bot} onDeleted={() => close(false)} />

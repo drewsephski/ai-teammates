@@ -5,8 +5,9 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip"
-import { useEffect, useState } from "react"
-import { CheckIcon, CopyIcon } from "lucide-react"
+import { useContext, useEffect, useState } from "react"
+import { CheckIcon, CopyIcon, FilePlus2Icon } from "lucide-react"
+import { BotDocs } from "@/components/bot-documents/context"
 
 import { MessageAction, MessageActions } from "@/components/ai-elements/message"
 import { toast } from "@/components/ui/toast"
@@ -22,6 +23,7 @@ function ChatMessageActions({
   usage?: TurnUsage
 }) {
   const [copied, setCopied] = useState(false)
+  const docs = useContext(BotDocs)
 
   useEffect(() => {
     if (!copied) return
@@ -58,6 +60,15 @@ function ChatMessageActions({
           }}
         >
           {copied ? <CheckIcon /> : <CopyIcon />}
+        </MessageAction>
+      )}
+      {text && docs && (
+        <MessageAction
+          size="sm"
+          className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+          onClick={() => docs.show(text)}
+        >
+          <FilePlus2Icon /> Save to Docs
         </MessageAction>
       )}
       {spend && (

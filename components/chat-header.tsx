@@ -5,8 +5,9 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip"
-import { useState } from "react"
-import { DownloadIcon, MonitorIcon } from "lucide-react"
+import { useContext, useState } from "react"
+import { DownloadIcon, FilesIcon, MonitorIcon } from "lucide-react"
+import { BotDocs } from "@/components/bot-documents/context"
 
 import { loadTranscript } from "@/actions/chat"
 import { useBotSettings } from "@/components/bot-settings-panel"
@@ -166,6 +167,7 @@ function ChatHeader({
   bots?: Pick<Bot, "id" | "name" | "avatar">[]
 }) {
   const activity = useChatActivity()
+  const docs = useContext(BotDocs)
   const author = chat.bots.find((bot) => bot.id === activity.botId)
   const label = author && avatarStatusLabels[activity.state]
   return (
@@ -200,11 +202,27 @@ function ChatHeader({
           </GroupChatDialog>
         </h1>
       ) : (
-        <h1 className="flex min-w-0 @xl:absolute @xl:left-1/2 @xl:max-w-[calc(100%-27rem)] @xl:-translate-x-1/2">
+        <h1 className="flex min-w-0 @3xl:absolute @3xl:left-1/2 @3xl:max-w-[calc(100%-36rem)] @3xl:-translate-x-1/2">
           <BotSettingsButton bot={chat.bots[0]} />
         </h1>
       )}
       <div className="ml-auto flex items-center gap-1">
+        {docs && (
+          <Button
+            id="bot-docs-trigger"
+            size="sm"
+            variant={docs.open ? "secondary" : "ghost"}
+            className="@max-sm:size-9 @max-sm:p-0"
+            aria-label="Docs"
+            title="Docs"
+            aria-expanded={docs.open}
+            aria-controls="bot-docs-panel"
+            onClick={() => (docs.open ? docs.close() : docs.show())}
+          >
+            <FilesIcon />
+            <span className="@max-sm:sr-only">Docs</span>
+          </Button>
+        )}
         <DesktopButton chat={chat} />
         <ExportChatButton chat={chat} bots={bots} />
       </div>
