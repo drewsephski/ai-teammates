@@ -295,6 +295,28 @@
   font-size: 14px;
   cursor: pointer;
 }
+
+/* Leave room for the interactive examples below the demo letter. */
+.scene[data-demo] {
+  --head: clamp(48px, 7svh, 68px);
+}
+.scene[data-demo] .reveal {
+  padding-block: 4px 16px;
+}
+.scene[data-demo] .crew > div {
+  width: min(24vw, 11svh, 100px);
+}
+.scene[data-demo] .reveal h1 {
+  font-size: clamp(36px, 10vw, 48px);
+  padding: 4px 0 14px;
+}
+.scene[data-demo] .note {
+  padding: 15px 18px;
+  font-size: clamp(16px, 4.5vw, 19px);
+}
+.scene[data-demo] .note figcaption {
+  margin-top: 4px;
+}
 @media (max-width: 360px) {
   .links > * {
     font-size: 13px;

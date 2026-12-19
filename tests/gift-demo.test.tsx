@@ -40,7 +40,9 @@ test("the public gift can be unwrapped repeatedly without sign-in or redemption"
       { timeout: 5000 }
     )
     assert.ok(view.getByText(/nothing to claim/))
-    assert.equal(view.getAllByRole("button").length, 1)
+    assert.ok(view.getByRole("button", { name: "Plan a trip", pressed: true }))
+    assert.ok(view.getByText(/Start at the Bean/))
+    assert.equal(view.queryByRole("button", { name: /claim/i }), null)
     for (const [name, target] of [
       [/iPhone/, iosAppStoreUrl],
       [/Android/, androidDownloadPath],
@@ -53,6 +55,9 @@ test("the public gift can be unwrapped repeatedly without sign-in or redemption"
     }
     assert.equal(view.getAllByRole("link").length, 3)
     assert.equal(view.container.querySelector("form"), null)
+    fireEvent.click(view.getByRole("button", { name: "Sort email" }))
+    fireEvent.click(view.getByRole("button", { name: "Draft a reply for two" }))
+    assert.ok(view.getByText(/Can we bring dessert/))
     fireEvent.click(replay)
     await view.findByRole(
       "heading",
@@ -60,6 +65,62 @@ test("the public gift can be unwrapped repeatedly without sign-in or redemption"
       { timeout: 5000 }
     )
   }
+})
+
+test("demo tasks show different sample replies and copy only the selected prompt", async () => {
+  const written: string[] = []
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => void written.push(text) },
+  })
+  try {
+    const view = render(<GiftDemoPage />)
+    const click = (name: string) =>
+      fireEvent.click(view.getByRole("button", { name }))
+    click("Unwrap your gift")
+    click("Plan for rain")
+    assert.ok(view.getByText(/Navy Pier/))
+    click("Copy prompt")
+    await view.findByRole("button", { name: "Copied" })
+    assert.deepEqual(written, [
+      "Plan a car-free afternoon in Chicago with my kids. Plan for rain.",
+    ])
+
+    click("Find a deal")
+    assert.ok(view.getByRole("button", { name: "Find a deal", pressed: true }))
+    assert.ok(view.getByText("Scout"))
+    assert.ok(view.getByText(/free shipping wins/))
+    assert.equal(view.queryByText(/Navy Pier/), null)
+    assert.ok(view.getByRole("button", { name: "Copy prompt" }))
+    click("Track the price daily")
+    assert.ok(view.getByText(/check prices every morning/))
+    click("Original prompt")
+    assert.ok(view.getByText(/free shipping wins/))
+    click("Sort email")
+    assert.ok(view.getByText("Kit"))
+    assert.ok(view.getByText(/Maya needs a headcount/))
+    click("Copy prompt")
+    await view.findByRole("button", { name: "Copied" })
+    assert.equal(
+      written[1],
+      view.getByText(/Look through my unread Gmail/).textContent
+    )
+  } finally {
+    Reflect.deleteProperty(navigator, "clipboard")
+  }
+})
+
+test("the demo keeps the prompt available when clipboard access is blocked", async () => {
+  const view = render(<GiftDemoPage />)
+  fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
+  fireEvent.click(view.getByRole("button", { name: "Copy prompt" }))
+  assert.match(
+    (await view.findByRole("alert")).textContent ?? "",
+    /copy it manually/
+  )
+  assert.ok(view.getByText(/Plan a car-free afternoon/))
+  fireEvent.click(view.getByRole("button", { name: "Plan for rain" }))
+  assert.equal(view.queryByRole("alert"), null)
 })
 
 const { GiftContent } = await import("../components/gift/gift-content")

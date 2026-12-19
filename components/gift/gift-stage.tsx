@@ -29,6 +29,7 @@ export function GiftStage({
   return (
     <main
       className={styles.scene}
+      data-demo={demo || undefined}
       data-open={open}
       data-opening={open && !opened}
     >
