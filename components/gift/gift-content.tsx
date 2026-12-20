@@ -182,12 +182,11 @@ function Revealed({
       focusOnMount={focusOnMount}
     >
       <div className={styles.app}>
-        <GiftDownloads />
         <p className={styles.fine}>
           {gift.bots.length
             ? "Claim your gift below to save your bots to your Krafty account."
             : "Claim your gift below to activate Krafty Pro."}{" "}
-          Then use the same account in the app.
+          You’ll see the app download links next.
         </p>
       </div>
       <GiftBotExamples bots={gift.bots} />

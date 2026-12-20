@@ -152,7 +152,14 @@ function assertDownloads(view: ReturnType<typeof render>) {
   assert.equal(android.getAttribute("rel"), "noreferrer")
 }
 
-test("unwrapping a real gift offers downloads and sends both auth links back to the opened gift", () => {
+function assertNoDownloads(view: ReturnType<typeof render>) {
+  assert.equal(
+    view.queryAllByRole("link", { name: /iPhone|Android/ }).length,
+    0
+  )
+}
+
+test("unwrapping a real gift offers sign-in before downloads and returns to the opened gift", () => {
   const view = render(<GiftContent {...props} opened={false} />)
   assert.ok(view.getByRole("heading", { name: "A gift for Riley" }))
   assert.equal(view.queryByRole("link"), null)
@@ -164,7 +171,7 @@ test("unwrapping a real gift offers downloads and sends both auth links back to 
   assert.ok(view.getByText("Researcher"))
   assert.ok(view.getByText(/r••••@example.com/))
   assert.equal(view.queryByRole("button", { name: /claim/i }), null)
-  assertDownloads(view)
+  assertNoDownloads(view)
   assert.ok(view.getByText(/save your bots to your Krafty account/))
   const back = encodeURIComponent(`/gift/${props.token}?opened=1`)
   assert.equal(
@@ -204,12 +211,14 @@ test("a signed-in recipient must explicitly claim, even after returning from sig
       fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
     assert.equal(view.queryByRole("button", { name: "Unwrap your gift" }), null)
     assert.equal(claims, 0)
-    assertDownloads(view)
+    assertNoDownloads(view)
     assert.ok(view.getByText("Claiming as riley@example.com."))
     const claimButton = view.getByRole("button", { name: "Claim your gift" })
     fireEvent.click(claimButton)
+    assertNoDownloads(view)
     assert.equal((await view.findByRole("alert")).textContent, "Try again")
     assert.equal(claims, 1)
+    assertNoDownloads(view)
     fireEvent.click(claimButton)
     await view.findByText("It’s yours, Riley.")
     assert.equal(claims, 2)
@@ -293,6 +302,7 @@ test("a gift shows the schedule before either explicit start or paused claim", a
       />
     )
     assert.ok(view.getByText("Fishing forecast · Fri at 5:30pm"))
+    assertNoDownloads(view)
     fireEvent.click(view.getByRole("button", { name: "Make a packing list" }))
     assert.ok(view.getByText(/Pack your license/))
     assert.deepEqual(calls, [])
@@ -302,6 +312,7 @@ test("a gift shows the schedule before either explicit start or paused claim", a
       })
     )
     await view.findByText("It’s yours, Riley.")
+    assertDownloads(view)
     assert.deepEqual(calls, [
       { enabled, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
     ])
