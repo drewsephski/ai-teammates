@@ -6,6 +6,22 @@ export const sidebarOrderSchema = z
   .max(1000)
   .refine((ids) => new Set(ids).size === ids.length, "Duplicate IDs")
 
+export const groupPinSchema = z.object({
+  chatId: z.string().min(1).max(128),
+  pinned: z.boolean(),
+})
+
+export function splitGroupPins<
+  T extends { id: string; kind: "direct" | "group" },
+>(conversations: T[], pinnedGroupIds: string[]) {
+  const ids = new Set(pinnedGroupIds)
+  const isPinned = (chat: T) => chat.kind === "group" && ids.has(chat.id)
+  return {
+    groups: applySidebarOrder(conversations.filter(isPinned), pinnedGroupIds),
+    remaining: conversations.filter((chat) => !isPinned(chat)),
+  }
+}
+
 export function applySidebarOrder<T extends { id: string }>(
   items: T[],
   ids: string[]

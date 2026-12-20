@@ -14,9 +14,12 @@ import {
   SidebarReorderableItems,
   SidebarReorderScrollArea,
 } from "@/components/sidebar-reorderable-items"
-import { reorderSidebarConversations } from "@/actions/sidebar"
-import { getSidebarConversationOrder } from "@/queries/sidebar"
-import { sidebarSections } from "@/lib/sidebar-order"
+import {
+  reorderPinnedGroups,
+  reorderSidebarConversations,
+} from "@/actions/sidebar"
+import { getSidebarPreferences } from "@/queries/sidebar"
+import { sidebarSections, splitGroupPins } from "@/lib/sidebar-order"
 import { CreateMenu } from "@/components/create-menu"
 import { ConnectorMarketplace } from "@/components/connector-marketplace"
 import { AppDownloadDialog } from "@/components/app-download-dialog"
@@ -44,13 +47,23 @@ import { chatSearchContent } from "@/lib/chat-search"
 import { androidApkUrl } from "@/lib/app-download"
 
 // A group shows its bots together, a direct chat shows its one bot
-function SidebarChatAvatar({ chat }: { chat: ChatWithBots }) {
+function SidebarChatAvatar({
+  chat,
+  tile,
+}: {
+  chat: ChatWithBots
+  tile?: boolean
+}) {
   return chat.kind === "group" ? (
     <GroupChatAvatar
       interactive
       seeds={chat.bots.map((bot) => bot.avatar)}
       identities={chat.bots.map((bot) => bot.id)}
-      className="group-data-[collapsible=icon]:size-4"
+      className={
+        tile
+          ? "size-12 group-data-[collapsible=icon]:size-4"
+          : "group-data-[collapsible=icon]:size-4"
+      }
     />
   ) : (
     <ChatAvatar
@@ -63,26 +76,34 @@ function SidebarChatAvatar({ chat }: { chat: ChatWithBots }) {
 }
 
 export async function AppSidebar() {
-  const [chats, bots, conversationOrder, pendingApprovals] = await Promise.all([
+  const [chats, bots, prefs, pendingApprovals] = await Promise.all([
     getChats(),
     getBots(),
-    getSidebarConversationOrder(),
+    getSidebarPreferences(),
     getPendingApprovalCount(),
   ])
-  const { pinned, conversations: unpinnedChats } = sidebarSections(
+  const { pinned, conversations } = sidebarSections(
     chats,
     bots,
-    conversationOrder
+    prefs.conversationOrder
   )
+  const { groups, remaining: unpinnedChats } = splitGroupPins(
+    conversations,
+    prefs.pinnedGroupIds
+  )
+  const choices = bots.map(({ id, name, avatar }) => ({ id, name, avatar }))
+  const groupMenu = (chat: ChatWithBots, pinned: boolean) => ({
+    members: chat.bots.map(({ id }) => ({ id })),
+    bots: choices,
+    pinned,
+  })
 
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="gap-4 px-4 py-5">
         <div className="flex items-center justify-between gap-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1">
           <KraftyWordmark compact href="/workspace" />
-          <CreateMenu
-            bots={bots.map(({ id, name, avatar }) => ({ id, name, avatar }))}
-          />
+          <CreateMenu bots={choices} />
         </div>
         <SearchCommand>
           {chats.map((chat) => {
@@ -175,6 +196,37 @@ export async function AppSidebar() {
               </SidebarGroupContent>
             </SidebarGroup>
           )}
+          {groups.length > 0 && (
+            <SidebarGroup aria-label="Pinned groups" className="px-3">
+              <SidebarGroupContent className="@container">
+                <SidebarReorderableItems
+                  label="Pinned groups"
+                  version={groups.map((chat) => chat.id).join(",")}
+                  saveOrder={reorderPinnedGroups}
+                  items={groups.map((chat) => {
+                    const name = chat.name ?? "Group chat"
+                    return {
+                      id: chat.id,
+                      name,
+                      content: (
+                        <ChatMenuButton
+                          chatId={chat.id}
+                          tooltip={name}
+                          group={groupMenu(chat, true)}
+                          tile
+                        >
+                          <SidebarChatAvatar chat={chat} tile />
+                          <span className="w-full truncate text-center text-xs font-medium group-data-[collapsible=icon]:hidden">
+                            {name}
+                          </span>
+                        </ChatMenuButton>
+                      ),
+                    }
+                  })}
+                />
+              </SidebarGroupContent>
+            </SidebarGroup>
+          )}
           <SidebarGroup aria-label="Conversations" className="px-3">
             <SidebarGroupContent>
               <SidebarReorderableItems
@@ -189,7 +241,9 @@ export async function AppSidebar() {
                     <ChatMenuButton
                       chatId={chat.id}
                       tooltip={chat.name ?? chat.bots[0].name}
-                      bot={chat.kind === "direct" ? chat.bots[0] : undefined}
+                      {...(chat.kind === "direct"
+                        ? { bot: chat.bots[0] }
+                        : { group: groupMenu(chat, false) })}
                     >
                       <SidebarChatAvatar chat={chat} />
                       <div className="grid flex-1 text-left leading-tight">

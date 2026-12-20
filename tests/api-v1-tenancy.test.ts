@@ -447,6 +447,55 @@ function groupMembers(chatId: string) {
     .orderBy(schema.chatMembers.botId)
 }
 
+test("group pins are owner-only, retry-safe and independent of conversation order", async () => {
+  const owner = "group_pins"
+  const botIds = await paidTeam(owner, 2)
+  const first = await chats.createGroupChat(
+    owner,
+    { name: "First", botIds },
+    "first"
+  )
+  const second = await chats.createGroupChat(
+    owner,
+    { name: "Second", botIds },
+    "second"
+  )
+  await rejects(chats.setGroupPinned(B, first.id, true), /Chat not found/)
+  await rejects(chats.setGroupPinned(A, "chat_a1", true), /Chat not found/)
+  await chats.reorderSidebarConversations(owner, [first.id, second.id])
+  await chats.setGroupPinned(owner, first.id, true)
+  await chats.setGroupPinned(owner, second.id, true)
+  await chats.setGroupPinned(owner, first.id, true)
+  const prefs = () => chats.getSidebarPreferences(owner)
+  assert.deepEqual((await prefs()).pinnedGroupIds, [first.id, second.id])
+  await rejects(
+    chats.reorderPinnedGroups(owner, [first.id, "group_a"]),
+    /Conversations changed/
+  )
+  await rejects(
+    chats.reorderPinnedGroups(B, [second.id, first.id]),
+    /Conversations changed/
+  )
+  await rejects(
+    chats.reorderPinnedGroups(owner, [first.id, first.id]),
+    /Duplicate IDs/
+  )
+  await chats.reorderPinnedGroups(owner, [second.id, first.id])
+  assert.deepEqual(await prefs(), {
+    conversationOrder: [first.id, second.id],
+    pinnedGroupIds: [second.id, first.id],
+  })
+  await chats.setGroupPinned(owner, first.id, false)
+  await rejects(
+    chats.reorderPinnedGroups(owner, [first.id, second.id]),
+    /Conversations changed/
+  )
+  assert.deepEqual((await prefs()).pinnedGroupIds, [second.id])
+  await chats.deleteGroupChat(owner, second.id, async () => {})
+  assert.deepEqual((await prefs()).pinnedGroupIds, [])
+  assert.equal((await chats.findChat(owner, first.id))?.bots.length, 2)
+})
+
 test("a group create retry keeps the first name and eight members", async () => {
   const owner = "group_retry"
   const ids = await paidTeam(owner, 9)

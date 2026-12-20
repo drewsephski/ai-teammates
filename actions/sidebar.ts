@@ -5,9 +5,23 @@ import { revalidatePath } from "next/cache"
 
 import * as service from "@/services/chats"
 
-export async function reorderSidebarConversations(chatIds: string[]) {
+async function owner() {
   const { isAuthenticated, userId } = await auth()
   if (!isAuthenticated) throw new Error("Unauthorized")
-  await service.reorderSidebarConversations(userId, chatIds)
+  return userId
+}
+
+export async function setGroupPinned(chatId: string, pinned: boolean) {
+  await service.setGroupPinned(await owner(), chatId, pinned)
+  revalidatePath("/", "layout")
+}
+
+export async function reorderPinnedGroups(chatIds: string[]) {
+  await service.reorderPinnedGroups(await owner(), chatIds)
+  revalidatePath("/", "layout")
+}
+
+export async function reorderSidebarConversations(chatIds: string[]) {
+  await service.reorderSidebarConversations(await owner(), chatIds)
   revalidatePath("/", "layout")
 }

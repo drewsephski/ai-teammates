@@ -6,7 +6,7 @@ import {
   sessions,
 } from "@trigger.dev/sdk"
 import { chat, type ChatStartSessionParams } from "@trigger.dev/sdk/ai"
-import { and, asc, desc, eq, inArray, notInArray } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm"
 
 import { db } from "@/db"
 import {
@@ -54,7 +54,7 @@ import { getComputerInfo } from "@/lib/e2b"
 import { SandboxMissingError } from "@/lib/sandbox-lifecycle"
 import { SANDBOX_BUSY_ERROR } from "@/lib/sandbox-policy"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
-import { sidebarOrderSchema } from "@/lib/sidebar-order"
+import { groupPinSchema, sidebarOrderSchema } from "@/lib/sidebar-order"
 import { getUsage } from "@/lib/usage"
 import { assertBotsAccess, provisionGroup } from "@/lib/teammates"
 import type { chatAgent } from "@/trigger/chat"
@@ -115,12 +115,81 @@ export async function findChat(userId: string, chatId: string) {
     : null
 }
 
-export async function getSidebarConversationOrder(userId: string) {
+export async function getSidebarPreferences(userId: string) {
   const [preferences] = await db
-    .select({ order: sidebarPreferences.conversationOrder })
+    .select({
+      conversationOrder: sidebarPreferences.conversationOrder,
+      pinnedGroupIds: sidebarPreferences.pinnedGroupIds,
+    })
     .from(sidebarPreferences)
     .where(eq(sidebarPreferences.userId, userId))
-  return preferences?.order ?? []
+  return preferences ?? { conversationOrder: [], pinnedGroupIds: [] }
+}
+
+export async function setGroupPinned(
+  userId: string,
+  chatId: string,
+  pinned: boolean
+) {
+  groupPinSchema.parse({ chatId, pinned })
+  await db.transaction(async (tx) => {
+    const [group] = await tx
+      .select({ id: chats.id })
+      .from(chats)
+      .where(
+        and(
+          eq(chats.userId, userId),
+          eq(chats.id, chatId),
+          eq(chats.kind, "group")
+        )
+      )
+      .for("key share")
+    if (!group) throw new Error("Chat not found")
+
+    // An atomic update keeps concurrent pins and leaves a retried pin in place.
+    const ids = sidebarPreferences.pinnedGroupIds
+    await tx
+      .insert(sidebarPreferences)
+      .values({ userId, pinnedGroupIds: pinned ? [chatId] : [] })
+      .onConflictDoUpdate({
+        target: sidebarPreferences.userId,
+        set: {
+          pinnedGroupIds: pinned
+            ? sql`case when ${chatId} = any(${ids}) then ${ids} else array_append(${ids}, ${chatId}) end`
+            : sql`array_remove(${ids}, ${chatId})`,
+        },
+      })
+  })
+}
+
+export async function reorderPinnedGroups(userId: string, chatIds: string[]) {
+  const ids = sidebarOrderSchema.parse(chatIds)
+  await db.transaction(async (tx) => {
+    const [prefs] = await tx
+      .select({ pins: sidebarPreferences.pinnedGroupIds })
+      .from(sidebarPreferences)
+      .where(eq(sidebarPreferences.userId, userId))
+      .for("update")
+    // Match listChats: a group loses its sidebar row when its last bot goes.
+    const groups = await tx
+      .selectDistinct({ id: chats.id })
+      .from(chats)
+      .innerJoin(chatMembers, eq(chatMembers.chatId, chats.id))
+      .where(
+        and(
+          eq(chats.userId, userId),
+          eq(chats.kind, "group"),
+          inArray(chats.id, prefs?.pins ?? [])
+        )
+      )
+    const visible = new Set(groups.map((group) => group.id))
+    if (ids.length !== visible.size || ids.some((id) => !visible.has(id)))
+      throw new Error("Conversations changed. Try again.")
+    await tx
+      .update(sidebarPreferences)
+      .set({ pinnedGroupIds: ids })
+      .where(eq(sidebarPreferences.userId, userId))
+  })
 }
 
 export async function reorderSidebarConversations(
@@ -605,10 +674,16 @@ export async function deleteGroupChat(
       )
       .returning({ id: chats.id })
     if (!chat) throw new Error("Chat not found")
+    await tx
+      .update(sidebarPreferences)
+      .set({
+        pinnedGroupIds: sql`array_remove(${sidebarPreferences.pinnedGroupIds}, ${chatId})`,
+      })
+      .where(eq(sidebarPreferences.userId, userId))
     return chat
   })
 
-  Sentry.logger.info("Group chat deleted", {
+  Sentry.logger?.info("Group chat deleted", {
     "user.id": userId,
     "chat.id": chat.id,
   })

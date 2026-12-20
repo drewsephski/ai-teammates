@@ -29,7 +29,7 @@ import {
   TicketReplayGuard,
   verifyDesktopTicket,
 } from "../lib/desktop-ticket"
-import { sidebarSections } from "../lib/sidebar-order"
+import { sidebarSections, splitGroupPins } from "../lib/sidebar-order"
 import { ACTIVE_PLAN_ERROR, FREE_BOT_LIMIT_ERROR } from "../lib/billing-policy"
 import type { Bot, Chat } from "../db/schema"
 
@@ -191,6 +191,18 @@ test("sidebar sections pin bots in pin order and order the remaining conversatio
     conversations.map((chat) => chat.id),
     ["chat_c", "group"]
   )
+})
+
+test("pinned groups render once in saved order without pinning direct chats", () => {
+  const a = { id: "a", kind: "group" as const }
+  const b = { id: "b", kind: "group" as const }
+  const direct = { id: "d", kind: "direct" as const }
+  const chats = [a, direct, b]
+  assert.deepEqual(splitGroupPins(chats, ["b", "d", "missing", "a"]), {
+    groups: [b, a],
+    remaining: [direct],
+  })
+  assert.deepEqual(splitGroupPins(chats, []), { groups: [], remaining: chats })
 })
 
 test("desktop upgrades from browsers stay same-origin and cookie-authenticated", () => {

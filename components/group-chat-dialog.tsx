@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useState } from "react"
-import { useRouter } from "next/navigation"
+import { useParams, useRouter } from "next/navigation"
 import { Trash2Icon } from "lucide-react"
 import { Controller, useForm } from "react-hook-form"
 
@@ -49,19 +49,26 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { groupChatInsertSchema, type Bot, type Chat } from "@/db/schema"
 
-type GroupChatBot = Pick<Bot, "id" | "name" | "avatar">
-type GroupChat = Pick<Chat, "id" | "name"> & { bots: Pick<Bot, "id">[] }
+export type GroupChatBot = Pick<Bot, "id" | "name" | "avatar">
+export type GroupChat = Pick<Chat, "id" | "name"> & { bots: Pick<Bot, "id">[] }
 
 // Asks for confirmation, then deletes the group chat and leaves it
-function GroupChatDeleteButton({
+export function GroupChatDeleteDialog({
   chat,
   onDeleted,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   chat: GroupChat
-  onDeleted: () => void
+  onDeleted?: () => void
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
   const router = useRouter()
-  const [open, setOpen] = useState(false)
+  const params = useParams<{ chatId?: string }>()
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = onOpenChange ?? setUncontrolledOpen
   const [isDeleting, setIsDeleting] = useState(false)
 
   const onDelete = async () => {
@@ -69,14 +76,16 @@ function GroupChatDeleteButton({
     try {
       await deleteGroupChat(chat.id)
       toast.add({ type: "success", title: `${chat.name} is deleted` })
-      onDeleted()
-      router.push("/workspace")
+      setOpen(false)
+      onDeleted?.()
+      if (params.chatId === chat.id) router.push("/workspace")
     } catch {
       toast.add({
         type: "error",
         title: "Couldn't delete the group chat",
         description: "Something went wrong. Try again.",
       })
+    } finally {
       setIsDeleting(false)
     }
   }
@@ -87,14 +96,20 @@ function GroupChatDeleteButton({
       open={open}
       onOpenChange={(open) => !isDeleting && setOpen(open)}
     >
-      <AlertDialogTrigger
-        render={
-          <Button type="button" variant="destructive" className="sm:mr-auto" />
-        }
-      >
-        <Trash2Icon data-icon="inline-start" />
-        Delete
-      </AlertDialogTrigger>
+      {controlledOpen === undefined && (
+        <AlertDialogTrigger
+          render={
+            <Button
+              type="button"
+              variant="destructive"
+              className="sm:mr-auto"
+            />
+          }
+        >
+          <Trash2Icon data-icon="inline-start" />
+          Delete
+        </AlertDialogTrigger>
+      )}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {chat.name}?</AlertDialogTitle>
@@ -230,7 +245,7 @@ function GroupChatForm({
         />
       </FieldGroup>
       <DialogFooter>
-        {chat && <GroupChatDeleteButton chat={chat} onDeleted={onSaved} />}
+        {chat && <GroupChatDeleteDialog chat={chat} onDeleted={onSaved} />}
         <DialogClose render={<Button type="button" variant="outline" />}>
           Cancel
         </DialogClose>

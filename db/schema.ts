@@ -190,6 +190,7 @@ export type FantasyFootballSettingsInput = z.infer<
 export const sidebarPreferences = pgTable("sidebar_preferences", {
   userId: text().primaryKey(),
   conversationOrder: text().array().notNull().default([]),
+  pinnedGroupIds: text().array().notNull().default([]),
 })
 
 export const chats = pgTable(

@@ -5,11 +5,18 @@ import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
 import { PencilIcon, Trash2Icon, PinIcon, PinOffIcon } from "lucide-react"
 import { setBotPinned } from "@/actions/bot"
+import { setGroupPinned } from "@/actions/sidebar"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 
 import { BotDeleteDialog } from "@/components/bot-delete-dialog"
 import { BotDialog } from "@/components/bot-dialog"
+import {
+  GroupChatDialog,
+  GroupChatDeleteDialog,
+  type GroupChat,
+  type GroupChatBot,
+} from "@/components/group-chat-dialog"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -21,19 +28,30 @@ import {
 import { SidebarMenuButton, useSidebar } from "@/components/ui/sidebar"
 import type { Bot } from "@/db/schema"
 
+type ChatTarget =
+  | { bot: Bot; group?: never }
+  | {
+      bot?: never
+      group: {
+        members: GroupChat["bots"]
+        bots: GroupChatBot[]
+        pinned: boolean
+      }
+    }
+
 // Children are rendered by the server so the avatars stay out of the client bundle
 function ChatMenuButton({
   chatId,
   tooltip,
   children,
   bot,
+  group,
   tile = false,
   activeChatIds,
-}: {
+}: ChatTarget & {
   chatId: string
   tooltip: string
   children: React.ReactNode
-  bot?: Bot
   tile?: boolean
   activeChatIds?: string[]
 }) {
@@ -69,7 +87,8 @@ function ChatMenuButton({
     </SidebarMenuButton>
   )
 
-  if (!bot) return button
+  const pinned = bot ? !!bot.pinnedAt : group.pinned
+  const chat = group && { id: chatId, name: tooltip, bots: group.members }
 
   return (
     <>
@@ -82,12 +101,15 @@ function ChatMenuButton({
               onClick={async () => {
                 setPinPending(true)
                 try {
-                  await setBotPinned(bot.id, !bot.pinnedAt)
+                  if (bot) await setBotPinned(bot.id, !pinned)
+                  else await setGroupPinned(chatId, !pinned)
                   router.refresh()
                 } catch {
                   toast.add({
                     type: "error",
-                    title: "Couldn't update your pinned bots",
+                    title: bot
+                      ? "Couldn't update your pinned bots"
+                      : "Couldn't update your pinned groups",
                     description: "Try again.",
                   })
                 } finally {
@@ -95,17 +117,21 @@ function ChatMenuButton({
                 }
               }}
             >
-              {bot.pinnedAt ? <PinOffIcon /> : <PinIcon />}
-              {bot.pinnedAt ? "Unpin" : "Pin"}
+              {pinned ? <PinOffIcon /> : <PinIcon />}
+              {pinned ? "Unpin" : "Pin"}
             </ContextMenuItem>
             <ContextMenuItem
               onClick={() => {
-                if (!bot.setupComplete) router.push(`/chats/${chatId}`)
+                if (bot && !bot.setupComplete) router.push(`/chats/${chatId}`)
                 else setEditOpen(true)
               }}
             >
               <PencilIcon />
-              {bot.setupComplete ? "Edit bot" : "Configure in chat"}
+              {group
+                ? "Edit group"
+                : bot.setupComplete
+                  ? "Edit bot"
+                  : "Configure in chat"}
             </ContextMenuItem>
           </ContextMenuGroup>
           <ContextMenuSeparator />
@@ -115,20 +141,39 @@ function ChatMenuButton({
               onClick={() => setDeleteOpen(true)}
             >
               <Trash2Icon />
-              Delete bot
+              {group ? "Delete group" : "Delete bot"}
             </ContextMenuItem>
           </ContextMenuGroup>
         </ContextMenuContent>
       </ContextMenu>
-      <BotDialog bot={bot} open={editOpen} onOpenChange={setEditOpen} />
-      <BotDeleteDialog
-        bot={bot}
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        onDeleted={() => {
-          if (isActive) router.push("/workspace")
-        }}
-      />
+      {group && chat && (
+        <>
+          <GroupChatDialog
+            chat={chat}
+            bots={group.bots}
+            open={editOpen}
+            onOpenChange={setEditOpen}
+          />
+          <GroupChatDeleteDialog
+            chat={chat}
+            open={deleteOpen}
+            onOpenChange={setDeleteOpen}
+          />
+        </>
+      )}
+      {bot && (
+        <>
+          <BotDialog bot={bot} open={editOpen} onOpenChange={setEditOpen} />
+          <BotDeleteDialog
+            bot={bot}
+            open={deleteOpen}
+            onOpenChange={setDeleteOpen}
+            onDeleted={() => {
+              if (isActive) router.push("/workspace")
+            }}
+          />
+        </>
+      )}
     </>
   )
 }
