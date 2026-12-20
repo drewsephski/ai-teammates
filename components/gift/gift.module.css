@@ -33,7 +33,6 @@
   overflow-wrap: anywhere;
 }
 .open > div,
-.open .wide,
 .claim .wide {
   width: 100%;
 }
@@ -52,6 +51,7 @@
   color: var(--gift-muted);
   line-height: 1.45;
   text-wrap: pretty;
+  min-width: 0;
 }
 .fine {
   font-size: 14px;
@@ -59,6 +59,7 @@
 .app {
   display: grid;
   justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-top: 8px;
 }
@@ -69,9 +70,6 @@
   --ivory: var(--gift-ink);
   width: 100%;
 }
-.app:first-child {
-  margin-top: 22px;
-}
 .page .label {
   color: var(--gift-muted);
   font-size: 12px;
@@ -81,66 +79,79 @@
   text-transform: uppercase;
 }
 .inside {
-  display: grid;
-  gap: 6px;
-  width: 100%;
-  margin-block: 26px 22px;
+  margin-block: 12px 16px;
   text-align: left;
-}
-.inside ul {
-  display: grid;
-  list-style: none;
-  margin: 0;
-  padding: 4px 16px;
-  border: 1px solid #fff5e81f;
-  border-radius: 18px;
-  background: #fff5e80a;
-}
-.inside li {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  align-items: start;
-  gap: 12px;
-  padding: 12px 0;
-  font-size: 15px;
   line-height: 1.4;
 }
-.inside li + li {
-  border-top: 1px solid #fff5e817;
+.inside details {
+  border-bottom: 1px solid #fff5e82b;
 }
-.inside li > div {
+.inside summary,
+.inside li,
+.routines > div {
   display: grid;
-  gap: 2px;
-}
-.inside strong {
-  font-weight: 630;
-}
-.inside li span {
-  color: var(--gift-muted);
-  font-size: 14px;
-}
-.icon {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  place-items: center;
-  border-radius: 10px;
-  background: #fff5e814;
-  color: #ffd29c;
-}
-.inside .routine {
-  display: flex;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 12px;
+}
+.inside summary {
+  grid-template-columns: 20px minmax(0, 1fr) 18px;
+  padding-block: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.inside summary::-webkit-details-marker {
+  display: none;
+}
+.inside summary > svg,
+.routines svg {
+  color: var(--gold);
+}
+.inside details[open] summary > svg:last-child {
+  transform: rotate(180deg);
+}
+.inside details[open] {
+  padding-bottom: 16px;
+}
+.inside strong,
+.routines strong {
+  display: block;
+  font-weight: 600;
+}
+.inside summary span span,
+.inside li div span,
+.routines span {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 2px;
+}
+.inside li {
+  padding-block: 6px;
+  font-size: 15px;
+}
+.routines {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 14px;
+  margin-bottom: 4px;
+  text-align: left;
+  border-bottom: 1px solid #fff5e82b;
+}
+.routines span {
   color: var(--gift-ink);
 }
-.routine svg {
-  flex: none;
-  color: #ffd29c;
+.webLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: 8px;
+  font-weight: 550;
 }
-.routine span {
-  color: inherit;
+.webLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .footnote {
   color: var(--gift-muted);
@@ -148,6 +159,7 @@
   line-height: 1.5;
   opacity: 0.8;
   text-wrap: pretty;
+  min-width: 0;
 }
 .footnote a {
   text-decoration: underline;
@@ -190,8 +202,7 @@
   color: #4c2c3a;
 }
 
-.claim .wide,
-.open .wide {
+.claim .wide {
   min-height: 50px;
   font-weight: 550;
   text-wrap: balance;

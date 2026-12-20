@@ -165,14 +165,24 @@ test("unwrapping a real gift offers sign-in before downloads and returns to the 
   assert.equal(view.queryByRole("link"), null)
   fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
   assert.ok(view.getByText(props.preview.message))
-  assert.ok(view.getByText("6 months of Krafty Pro"))
+  const pro = view.getByText("6 months of Krafty Pro").closest("details")!
+  assert.equal(pro.open, false)
+  assert.ok(view.getByText(/Starts when you claim/))
+  fireEvent.click(pro.querySelector("summary")!)
+  assert.equal(pro.open, true)
+  assert.ok(view.getByText(/AI allowance and 50 hours of cloud computer time/))
+  const bots = view.getByText("Meet Ari").closest("details")!
+  assert.equal(bots.open, false)
+  fireEvent.click(bots.querySelector("summary")!)
+  assert.equal(bots.open, true)
   assert.ok(view.getByRole("region", { name: "Try a sample task" }))
   assert.ok(view.getByText(/Find the original study/))
   assert.ok(view.getByText("Researcher"))
   assert.ok(view.getByText(/r••••@example.com/))
   assert.equal(view.queryByRole("button", { name: /claim/i }), null)
   assertNoDownloads(view)
-  assert.ok(view.getByText(/save your bots to your Krafty account/))
+  assert.ok(view.getByText(/save your bots to your account/))
+  assert.ok(view.getByText(/App Store or for Android/))
   const back = encodeURIComponent(`/gift/${props.token}?opened=1`)
   assert.equal(
     view.getByRole("link", { name: /Create an account/ }).getAttribute("href"),
@@ -224,6 +234,12 @@ test("a signed-in recipient must explicitly claim, even after returning from sig
     assert.equal(claims, 2)
     assertDownloads(view)
     assert.equal(
+      view.getAllByRole("link")[0].getAttribute("href"),
+      iosAppStoreUrl
+    )
+    assert.ok(view.getByText(/I already have an account/))
+    assert.ok(view.getByText(account.email))
+    assert.equal(
       view
         .getByRole("link", { name: /Continue on the web/ })
         .getAttribute("href"),
@@ -272,6 +288,46 @@ test("a claimed gift skips unwrapping and restores the saved chat alongside both
   assert.ok(claimed.getByText(/Ari is ready/))
 })
 
+test("confirmation leads with the phone download, keeps the desktop QR and falls back to workspace", () => {
+  for (const device of ["ios", "android", null] as const) {
+    const view = render(
+      <GiftContent
+        {...props}
+        opened
+        device={device}
+        preview={{
+          ...props.preview,
+          state: "yours",
+          chatId: null,
+          endsAt: new Date("2027-06-01"),
+        }}
+        account={{
+          email: null,
+          switchAccount: null,
+          claim: async () => assert.fail("must not claim again"),
+        }}
+      />
+    )
+    assertDownloads(view)
+    const targets = view
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href"))
+    assert.deepEqual(
+      targets.slice(0, 3),
+      device === "android"
+        ? [androidDownloadPath, iosAppStoreUrl, "/workspace"]
+        : [iosAppStoreUrl, androidDownloadPath, "/workspace"]
+    )
+    assert.equal(
+      !!view.queryByText("Scan with your iPhone camera"),
+      device === null
+    )
+    assert.equal(!!view.queryByText(/same Apple Account/), device !== "android")
+    assert.ok(view.getByText(/I already have an account/))
+    view.unmount()
+  }
+})
+
 test("a gift shows the schedule before either explicit start or paused claim", async () => {
   for (const enabled of [true, false]) {
     const calls: unknown[] = []
@@ -303,6 +359,9 @@ test("a gift shows the schedule before either explicit start or paused claim", a
     )
     assert.ok(view.getByText("Fishing forecast · Fri at 5:30pm"))
     assertNoDownloads(view)
+    assert.equal(view.getByText(/Fishing forecast/).closest("details"), null)
+    assert.ok(view.getByText(/your time zone and use your AI allowance/))
+    fireEvent.click(view.getByText("Meet Ari"))
     fireEvent.click(view.getByRole("button", { name: "Make a packing list" }))
     assert.ok(view.getByText(/Pack your license/))
     assert.deepEqual(calls, [])
@@ -352,6 +411,7 @@ test("gift samples switch between the recipient’s bots and copy only the activ
         }}
       />
     )
+    fireEvent.click(view.getByText("Meet your 3 bots"))
     const click = (name: RegExp) =>
       fireEvent.click(view.getByRole("button", { name }))
     assert.ok(
@@ -383,6 +443,32 @@ test("gift samples switch between the recipient’s bots and copy only the activ
   }
 })
 
+test("switching tasks keeps one selection and one live reply, even on rapid changes", async () => {
+  const { GiftExamples } = await import("../components/gift/gift-examples")
+  const { trip, deal } = await import("../lib/gift-role-examples")
+  const examples = [
+    { ...trip, name: "Pip", avatar: "blob:cloud:4" },
+    { ...deal, name: "Scout", avatar: "blob:blob:5" },
+  ]
+  const view = render(<GiftExamples examples={examples} />)
+  const group = view.getByRole("group", { name: "Choose a task" })
+  const live = view.container.querySelector('[aria-atomic="true"]')
+  const first = view.getByRole("button", { name: trip.label })
+  const second = view.getByRole("button", { name: deal.label })
+  fireEvent.click(view.getByRole("button", { name: trip.followUp }))
+  fireEvent.click(first)
+  assert.ok(view.getByText(trip.revised))
+  for (const button of [second, first, second]) fireEvent.click(button)
+  assert.equal(view.getByRole("button", { pressed: true }), second)
+  assert.equal(view.getByRole("group", { name: "Choose a task" }), group)
+  assert.equal(view.container.querySelector('[aria-atomic="true"]'), live)
+  assert.ok(live?.contains(view.getByText(deal.reply)))
+  assert.equal(view.queryByText(trip.revised), null)
+  view.rerender(<GiftExamples examples={examples.slice(0, 1)} />)
+  assert.equal(view.queryByRole("group"), null)
+  assert.ok(view.getByText(trip.reply))
+})
+
 test("large gifts keep every sample accessible even with duplicate bot names", () => {
   const bots = Array.from({ length: 50 }, (_, index) => ({
     ...props.preview.bots[0],
@@ -391,6 +477,7 @@ test("large gifts keep every sample accessible even with duplicate bot names", (
   const view = render(
     <GiftContent {...props} opened preview={{ ...props.preview, bots }} />
   )
+  fireEvent.click(view.getByText("Meet your 50 bots"))
   const choose = view.getByRole("combobox", { name: "Choose a task" })
   assert.equal(view.getAllByRole("option").length, 50)
   fireEvent.change(choose, { target: { value: "49" } })

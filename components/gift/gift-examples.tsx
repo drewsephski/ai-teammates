@@ -24,15 +24,25 @@ export function GiftExamples({
   showNames?: boolean
 }) {
   const [selected, setSelected] = useState(0)
-  const example = examples[selected] ?? examples[0]
+  const [revised, setRevised] = useState(false)
+  const active = selected < examples.length ? selected : 0
+  const example = examples[active]
+  const prompt = revised
+    ? `${example.prompt} ${example.followUp}.`
+    : example.prompt
+  function choose(index: number) {
+    if (index === active) return
+    setSelected(index)
+    setRevised(false)
+  }
   return (
     <section className={styles.examples} aria-label="Try a sample task">
       {!example.icon && <h2>Try a sample task</h2>}
       {examples.length > 3 ? (
         <select
           aria-label="Choose a task"
-          value={selected}
-          onChange={(event) => setSelected(Number(event.target.value))}
+          value={active}
+          onChange={(event) => choose(Number(event.target.value))}
         >
           {examples.map((item, i) => (
             <option key={i} value={i}>
@@ -42,6 +52,14 @@ export function GiftExamples({
         </select>
       ) : examples.length > 1 ? (
         <div className={styles.jobs} role="group" aria-label="Choose a task">
+          <span
+            className={styles.thumb}
+            aria-hidden="true"
+            style={{
+              width: `calc((100% - 8px) / ${examples.length})`,
+              transform: `translateX(${active * 100}%)`,
+            }}
+          />
           {examples.map((item, i) => (
             <button
               key={i}
@@ -49,8 +67,8 @@ export function GiftExamples({
               aria-label={
                 showNames ? `${item.label} with ${item.name}` : undefined
               }
-              aria-pressed={selected === i}
-              onClick={() => setSelected(i)}
+              aria-pressed={active === i}
+              onClick={() => choose(i)}
             >
               {item.icon ? (
                 <item.icon size={20} aria-hidden="true" />
@@ -63,7 +81,29 @@ export function GiftExamples({
           ))}
         </div>
       ) : null}
-      <SampleReply key={selected} bot={example} />
+      <div className={styles.preview}>
+        <div className={styles.exchange} aria-live="polite" aria-atomic="true">
+          <div key={`${active}-${revised}`} className={styles.messages}>
+            <p className={styles.prompt}>{prompt}</p>
+            <div className={styles.author}>
+              <ChatAvatar seed={example.avatar} className="size-7" />
+              <strong>{example.name}</strong> · Sample reply
+            </div>
+            <p>{revised ? example.revised : example.reply}</p>
+          </div>
+        </div>
+        <div className={styles.controls}>
+          <button type="button" onClick={() => setRevised(!revised)}>
+            {revised ? (
+              <Undo2 size={15} aria-hidden="true" />
+            ) : (
+              <ArrowUpRight size={15} aria-hidden="true" />
+            )}
+            {revised ? "Original prompt" : example.followUp}
+          </button>
+          <CopyPrompt key={`${active}-${prompt}`} prompt={prompt} />
+        </div>
+      </div>
     </section>
   )
 }
@@ -96,33 +136,5 @@ function CopyPrompt({ prompt }: { prompt: string }) {
         <p role="alert">Select the prompt above to copy it manually.</p>
       )}
     </>
-  )
-}
-
-function SampleReply({ bot }: { bot: Example }) {
-  const [revised, setRevised] = useState(false)
-  const prompt = revised ? `${bot.prompt} ${bot.followUp}.` : bot.prompt
-  return (
-    <div className={styles.preview}>
-      <div aria-live="polite" aria-atomic="true">
-        <p className={styles.prompt}>{prompt}</p>
-        <div className={styles.author}>
-          <ChatAvatar seed={bot.avatar} className="size-7" />
-          <strong>{bot.name}</strong> · Sample reply
-        </div>
-        <p>{revised ? bot.revised : bot.reply}</p>
-      </div>
-      <div className={styles.controls}>
-        <button type="button" onClick={() => setRevised(!revised)}>
-          {revised ? (
-            <Undo2 size={15} aria-hidden="true" />
-          ) : (
-            <ArrowUpRight size={15} aria-hidden="true" />
-          )}
-          {revised ? "Original prompt" : bot.followUp}
-        </button>
-        <CopyPrompt key={prompt} prompt={prompt} />
-      </div>
-    </div>
   )
 }

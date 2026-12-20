@@ -4,7 +4,7 @@
   --muted: #debfbd;
   --lift: cubic-bezier(0.23, 1, 0.32, 1);
   --box: min(76vw, 40svh, 380px);
-  --head: clamp(58px, 10svh, 100px);
+  --head: clamp(48px, 7svh, 68px);
   --room: calc(100dvh - var(--head));
   isolation: isolate;
   min-height: 100dvh;
@@ -62,9 +62,9 @@
 .reveal {
   width: 100%;
   min-width: 0;
-  padding-block: 12px clamp(18px, 5svh, 54px);
 }
 .wrapped {
+  padding-block: 12px clamp(18px, 5svh, 54px);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -216,8 +216,8 @@
 }
 
 .reveal h1 {
-  font-size: clamp(36px, 10vw, 58px);
-  padding: 7px 0 21px;
+  font-size: clamp(32px, 9.5vw, 48px);
+  padding: 4px 0 16px;
 }
 .crew {
   display: flex;
@@ -226,7 +226,7 @@
 .crew > div {
   position: relative;
   z-index: 2;
-  width: min(27vw, 15svh, 122px);
+  width: min(24vw, 11svh, 100px);
   filter: drop-shadow(0 8px 10px #17051455);
 }
 .crew > div + div {
@@ -239,19 +239,19 @@
   position: relative;
   background: linear-gradient(120deg, #fffaf1, #f9e9d7);
   color: #462432;
-  padding: clamp(20px, 6vw, 30px);
+  padding: 16px 20px;
   border-radius: 5px;
   box-shadow: 0 6px 26px #18021655;
   text-align: left;
   font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(17px, 4.6vw, 21px);
+  font-size: clamp(17px, 4.5vw, 19px);
   line-height: 1.43;
 }
 .note blockquote {
   white-space: pre-wrap;
 }
 .note figcaption {
-  margin-top: 10px;
+  margin-top: 6px;
   font-style: italic;
   color: #833528;
 }
@@ -276,6 +276,31 @@
   text-align: left;
   line-height: 1.25;
 }
+.downloads[data-device] {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+.downloads[data-device] a:first-child {
+  padding-inline: 12px;
+  text-align: center;
+}
+.downloads[data-device] a:last-child {
+  background: transparent;
+  color: var(--muted);
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 450;
+}
+.downloads[data-device] a:last-child svg {
+  width: 17px;
+}
+.downloads[data-device] a:last-child small {
+  display: inline;
+  font-size: inherit;
+}
+.downloads[data-device] a:last-child small::before {
+  content: " · ";
+}
 .downloads svg {
   width: 25px;
   fill: currentColor;
@@ -296,26 +321,8 @@
   cursor: pointer;
 }
 
-/* Leave room for the interactive examples below the demo letter. */
-.scene[data-demo] {
-  --head: clamp(48px, 7svh, 68px);
-}
-.scene[data-demo] .reveal {
+.reveal {
   padding-block: 4px 16px;
-}
-.scene[data-demo] .crew > div {
-  width: min(24vw, 11svh, 100px);
-}
-.scene[data-demo] .reveal h1 {
-  font-size: clamp(36px, 10vw, 48px);
-  padding: 4px 0 14px;
-}
-.scene[data-demo] .note {
-  padding: 15px 18px;
-  font-size: clamp(16px, 4.5vw, 19px);
-}
-.scene[data-demo] .note figcaption {
-  margin-top: 4px;
 }
 @media (max-width: 360px) {
   .links > * {

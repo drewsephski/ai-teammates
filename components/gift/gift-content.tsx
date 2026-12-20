@@ -4,7 +4,8 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   CheckIcon,
-  GiftIcon,
+  ChevronDownIcon,
+  MessagesSquareIcon,
   SparklesIcon,
 } from "lucide-react"
 
@@ -140,10 +141,8 @@ function Revealed({
 }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
-  const months = `${gift.months} ${gift.months === 1 ? "month" : "months"}`
-
-  const routines = gift.bots.flatMap((bot) =>
-    bot.routine ? [bot.routine] : []
+  const routines = gift.bots.flatMap(({ name, routine }) =>
+    routine ? [{ name, routine }] : []
   )
   const hasRoutines = routines.length > 0
   async function claim(enabled: boolean) {
@@ -181,79 +180,36 @@ function Revealed({
       }
       focusOnMount={focusOnMount}
     >
-      <div className={styles.app}>
-        <p className={styles.fine}>
-          {gift.bots.length
-            ? "Claim your gift below to save your bots to your Krafty account."
-            : "Claim your gift below to activate Krafty Pro."}{" "}
-          You’ll see the app download links next.
-        </p>
-      </div>
-      <GiftBotExamples bots={gift.bots} />
-      <section className={styles.inside} aria-labelledby="inside-title">
-        <h2 id="inside-title" className={styles.label}>
-          What’s inside
-        </h2>
-        <ul>
-          {gift.bots.map((bot, index) => (
-            <li key={index}>
-              <BotIcon avatar={bot.avatar} />
-              <div>
-                <strong>{bot.name}</strong>
-                <span>{bot.job}</span>
-                {bot.routine && (
-                  <span className={styles.routine}>
-                    <CalendarClockIcon size={14} aria-hidden="true" />
-                    <span>
-                      {bot.routine.title} ·{" "}
-                      {bot.routine.description ??
-                        describeSchedule(bot.routine.schedule, "UTC")}
-                      {bot.routine.weeks
-                        ? ` · ${bot.routine.weeks} questions`
-                        : null}
-                    </span>
-                  </span>
-                )}
-              </div>
-            </li>
-          ))}
-          <li>
-            <span className={styles.icon}>
-              <SparklesIcon size={16} aria-hidden="true" />
-            </span>
-            <div>
-              <strong>{months} of Krafty Pro</strong>
-              <span>
-                Connect unlimited apps and build a team of up to {GIFT_MAX_BOTS}{" "}
-                bots.
-              </span>
-              <span>
-                Each month: an AI allowance
-                {gift.computerHours > 0 &&
-                  ` and ${hours(gift.computerHours)} of cloud computer time`}
-                .
-              </span>
-            </div>
-          </li>
-          <li>
-            <span className={styles.icon}>
-              <GiftIcon size={16} aria-hidden="true" />
-            </span>
-            <div>
-              <strong>Nothing to pay</strong>
-              <span>No card needed, and it won’t renew or charge you.</span>
-            </div>
-          </li>
-        </ul>
-      </section>
+      <GiftDetails gift={gift} />
       <div className={styles.claim}>
         {hasRoutines && (
-          <p className={styles.fine}>
-            {routines.length === 1
-              ? "This routine runs on its own in your time zone and uses your AI allowance. Pause or change it anytime in Activity."
-              : "These routines run on their own in your time zone and use your AI allowance. Pause or change them anytime in Activity."}
-          </p>
+          <section className={styles.routines} aria-label="Scheduled routines">
+            {routines.map(({ name, routine }, index) => (
+              <div key={index}>
+                <CalendarClockIcon size={17} aria-hidden="true" />
+                <p>
+                  <strong>{name}</strong>
+                  <span>
+                    {routine.title} ·{" "}
+                    {routine.description ??
+                      describeSchedule(routine.schedule, "UTC")}
+                    {routine.weeks ? ` · ${routine.weeks} questions` : null}
+                  </span>
+                </p>
+              </div>
+            ))}
+            <p className={styles.fine}>
+              Routines run automatically in your time zone and use your AI
+              allowance. Pause or edit them in Activity.
+            </p>
+          </section>
         )}
+        <p className={styles.fine}>
+          {gift.bots.length
+            ? "Claim first to save your bots to your account."
+            : "Claim here to activate Krafty Pro."}{" "}
+          Then get Krafty on the App Store or for Android.
+        </p>
         {gift.emailHint && (
           <p className={styles.fine}>
             Sent to <strong>{gift.emailHint}</strong>. Claim it with that email.
@@ -320,15 +276,58 @@ function Revealed({
   )
 }
 
-function hours(count: number) {
-  return `${count} ${count === 1 ? "hour" : "hours"}`
-}
-
-function BotIcon({ avatar }: { avatar: string }) {
+function GiftDetails({ gift }: { gift: Open }) {
+  const { bots, months, computerHours } = gift
   return (
-    <span className={styles.icon} aria-hidden="true">
-      <ChatAvatar seed={avatar} className="size-[26px]" />
-    </span>
+    <section className={styles.inside} aria-label="What’s inside">
+      <details>
+        <summary>
+          <SparklesIcon size={20} aria-hidden="true" />
+          <span>
+            <strong>
+              {months} {months === 1 ? "month" : "months"} of Krafty Pro
+            </strong>
+            <span>Starts when you claim. No card or renewal.</span>
+          </span>
+          <ChevronDownIcon size={18} aria-hidden="true" />
+        </summary>
+        <p className={styles.fine}>
+          Connect unlimited apps and create up to {GIFT_MAX_BOTS} bots. Each
+          month includes an AI allowance
+          {computerHours > 0 &&
+            ` and ${computerHours} ${computerHours === 1 ? "hour" : "hours"} of cloud computer time`}
+          .
+        </p>
+      </details>
+      {bots.length > 0 && (
+        <details>
+          <summary>
+            <MessagesSquareIcon size={20} aria-hidden="true" />
+            <span>
+              <strong>
+                {bots.length === 1
+                  ? `Meet ${bots[0].name}`
+                  : `Meet your ${bots.length} bots`}
+              </strong>
+              <span>Try a sample task before you claim.</span>
+            </span>
+            <ChevronDownIcon size={18} aria-hidden="true" />
+          </summary>
+          <ul>
+            {bots.map((bot, index) => (
+              <li key={index}>
+                <ChatAvatar seed={bot.avatar} className="size-[26px]" />
+                <div>
+                  <strong>{bot.name}</strong>
+                  <span>{bot.job}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <GiftBotExamples bots={bots} />
+        </details>
+      )}
+    </section>
   )
 }
 
@@ -347,25 +346,15 @@ function Claimed({
   const web = claimed.chatId ? `/chats/${claimed.chatId}` : "/workspace"
   const ready =
     gift.bots.length === 1
-      ? `${gift.bots[0].name} is ready when you are. `
+      ? `${gift.bots[0].name} is ready. `
       : gift.bots.length > 1
-        ? "Your bots are ready when you are. "
+        ? "Your bots are ready. "
         : ""
   const until = (
     <time dateTime={claimed.endsAt.toISOString()}>
       {endDate.format(claimed.endsAt)}
     </time>
   )
-  const continueOnWeb = (
-    <Link
-      href={web}
-      className={`${device ? `${landing.secondaryButton} ${styles.ghost}` : landing.button} ${styles.wide}`}
-    >
-      Continue on the web
-      <ArrowRightIcon size={18} aria-hidden="true" />
-    </Link>
-  )
-
   return (
     <section className={styles.open} aria-labelledby="claimed-title">
       <Characters bots={gift.bots} />
@@ -386,15 +375,12 @@ function Claimed({
         ) : (
           <>
             {claimed.chatId && ready}
-            Krafty Pro runs until {until}, then simply ends. Nothing to cancel.
+            Krafty Pro ends on {until}. Nothing to cancel.
           </>
         )}
       </p>
-      {!device && continueOnWeb}
       <div className={styles.app}>
-        <h2 className={styles.label}>
-          {device ? "Get the app" : "Or get the app on your phone"}
-        </h2>
+        <h2 className={styles.label}>Get the Krafty app</h2>
         {!device && (
           <figure className={styles.qr}>
             <AppDownloadQr
@@ -407,14 +393,27 @@ function Claimed({
             </figcaption>
           </figure>
         )}
-        <GiftDownloads />
+        <GiftDownloads device={device} />
         <p className={styles.fine}>
-          Then sign in the same way you did here
-          {account?.email ? `, with ${account.email}` : ""}.
-          {device !== "android" && " If you used Apple, choose Apple again."}
+          In the app, tap <strong>“I already have an account”</strong> and sign
+          in
+          {account?.email ? (
+            <>
+              {" "}
+              with <strong>{account.email}</strong>
+            </>
+          ) : (
+            " with the same Krafty account"
+          )}
+          .
+          {device !== "android" &&
+            " Used Apple? Choose the same Apple Account."}
         </p>
       </div>
-      {device && continueOnWeb}
+      <Link href={web} className={styles.webLink}>
+        Continue on the web
+        <ArrowRightIcon size={18} aria-hidden="true" />
+      </Link>
       <p className={styles.footnote}>
         iPhone app on the US App Store. The Android app installs outside Google
         Play.{" "}
