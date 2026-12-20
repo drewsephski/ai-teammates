@@ -18,7 +18,7 @@ import {
   type GroupChatInsert,
 } from "@/db/schema"
 import { firstSetupTask } from "@/lib/quick-setup-opening"
-import { postChatMessage } from "@/lib/chat-dispatch"
+import { hasChatInput, postChatMessage } from "@/lib/chat-dispatch"
 import { chatTranscriptStorage } from "@/lib/chat-transcript-storage"
 import { delegationSourceId } from "@/lib/chat-origin"
 import { chatTurnState } from "@/lib/chat-turn"
@@ -412,13 +412,18 @@ export async function getChatOrigin(userId: string, chatId: string) {
 }
 
 export async function loadTranscript(userId: string, chatId: string) {
-  await ownedChat(userId, chatId)
+  const chat = await ownedChat(userId, chatId)
 
   const transcript = await loadStoredTranscript({ chatId })
 
   // The setup cards are saved before any turn exists. An empty Trigger
   // stream has no turn-complete event, so subscribing would block Connect.
   const messages = transcript.messages as ChatUIMessage[]
+  const emptyGroup =
+    chat.kind === "group" &&
+    messages.length === 0 &&
+    !transcript.cursors?.lastOutEventId &&
+    !(await hasChatInput(chatId))
   const waitingForConnection =
     messages.length === 2 &&
     messages[1].id.startsWith("access_bot_quick_") &&
@@ -426,6 +431,7 @@ export async function loadTranscript(userId: string, chatId: string) {
   return {
     ...transcript,
     messages,
+    ...(emptyGroup && { emptyGroup }),
     ...(waitingForConnection && { waitingForConnection }),
   }
 }

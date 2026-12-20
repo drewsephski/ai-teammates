@@ -553,6 +553,41 @@ test("a transcript from a page left during loading cannot overwrite the current 
   }
 })
 
+test("an empty group stays idle until the first send", async () => {
+  const server = new ChatServer()
+  server.settled = false
+  server.loadTranscript = async () => ({
+    messages: [],
+    cursors: { lastOutEventId: undefined },
+    emptyGroup: true,
+  })
+  const transport = transportFor(server)
+  try {
+    const view = render(<Conversation server={server} transport={transport} />)
+    const send = await view.findByRole("button", { name: "Send" })
+    await act(
+      async () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    )
+    assert.equal(server.connections.length, 0)
+    assert.equal(server.inputs.length, 0)
+    await act(async () => fireEvent.click(send))
+    await waitFor(() => assert.equal(server.inputs.length, 1))
+    await act(async () => server.begin())
+    await waitFor(() =>
+      assert.match(
+        view.getByLabelText("Reply").textContent ?? "",
+        /Still researching/
+      )
+    )
+    await act(async () => server.finish())
+    await waitFor(() =>
+      assert.equal(view.getByLabelText("Progress").textContent, "idle")
+    )
+  } finally {
+    transport.dispose()
+  }
+})
+
 test("a saved setup card skips the empty stream until its connection wakes the chat", async () => {
   const server = new ChatServer()
   server.settled = false

@@ -6,6 +6,7 @@ import type { ChatUIMessage } from "@/lib/sandbox-tools"
 
 type Transcript = {
   messages: ChatUIMessage[]
+  emptyGroup?: boolean
   waitingForConnection?: boolean
   cursors?: { lastOutEventId?: string }
 }
@@ -41,12 +42,14 @@ export function useChatSession({
         if (!current) return
         const session = transport.getSession(chatId)
         if (!session) throw new Error("Chat session unavailable")
-        // Only setup's saved connection cards are known to have no turn.
-        // A verified callback will set isStreaming with its input sequence.
+        // A new group and setup's saved connection cards have no turn
+        // to resume. A first send or a verified callback starts the stream.
         transport.setSession(chatId, {
           publicAccessToken: session.publicAccessToken,
           lastEventId: transcript.cursors?.lastOutEventId,
-          ...(transcript.waitingForConnection && { isStreaming: false }),
+          ...((transcript.emptyGroup || transcript.waitingForConnection) && {
+            isStreaming: false,
+          }),
         })
         setState({ chatId, attempt, messages: transcript.messages })
       })

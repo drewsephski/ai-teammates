@@ -4,10 +4,30 @@ import test, { mock } from "node:test"
 
 import { sessions } from "@trigger.dev/sdk"
 
-import { postChatMessage } from "../lib/chat-dispatch"
+import { hasChatInput, postChatMessage } from "../lib/chat-dispatch"
 import { openMessage, SEALED_PART_TYPE } from "../lib/chat-content-seal"
 
 const key = randomBytes(32)
+
+test("group preload distinguishes a missing or empty session from a queued first turn", async () => {
+  const before = process.env.TRIGGER_SECRET_KEY
+  process.env.TRIGGER_SECRET_KEY = "tr_test"
+  try {
+    const check = (response: Response) =>
+      hasChatInput("group/one", async (url) => {
+        assert.ok(String(url).endsWith("/sessions/group%2Fone/in/records"))
+        return response
+      })
+    assert.equal(await check(new Response(null, { status: 404 })), false)
+    assert.equal(await check(Response.json({ records: [] })), false)
+    assert.equal(await check(Response.json({ records: [{ seqNum: 0 }] })), true)
+    await assert.rejects(check(new Response(null, { status: 503 })), /503/)
+    await assert.rejects(check(Response.json({})), /Invalid chat input/)
+  } finally {
+    if (before === undefined) delete process.env.TRIGGER_SECRET_KEY
+    else process.env.TRIGGER_SECRET_KEY = before
+  }
+})
 
 type InputRecord = {
   kind: string

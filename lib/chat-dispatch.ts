@@ -18,6 +18,34 @@ async function defaultContentKey(chatId: string) {
   return ensureChatContentKey(chatId)
 }
 
+function readInputPage(
+  chatId: string,
+  fetchImpl: typeof fetch,
+  after?: number
+) {
+  const { baseURL, accessToken } = triggerAccess()
+  return fetchImpl(
+    `${baseURL}/realtime/v1/sessions/${encodeURIComponent(chatId)}/in/records${after === undefined ? "" : `?afterEventId=${after}`}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(15_000),
+    }
+  )
+}
+
+// A preloaded session can have a running worker before anyone has sent
+// anything. Check for an actual input, including a first send still queued.
+export async function hasChatInput(chatId: string, fetchImpl = fetch) {
+  const response = await readInputPage(chatId, fetchImpl)
+  // Transcript loading races the first preload, which creates the session.
+  if (response.status === 404) return false
+  if (!response.ok)
+    throw new Error(`Couldn't reach the bot (${response.status})`)
+  const { records } = await response.json()
+  if (!Array.isArray(records)) throw new Error("Invalid chat input response")
+  return records.length > 0
+}
+
 // Find the cursor for a record already appended with this part ID.
 // The drain endpoint pages oldest first.
 async function inputPartSequence(
@@ -25,16 +53,9 @@ async function inputPartSequence(
   partId: string,
   fetchImpl: typeof fetch
 ) {
-  const { baseURL, accessToken } = triggerAccess()
   let after: number | undefined
   for (let page = 0; page < 50; page++) {
-    const response = await fetchImpl(
-      `${baseURL}/realtime/v1/sessions/${encodeURIComponent(chatId)}/in/records${after === undefined ? "" : `?afterEventId=${after}`}`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(15_000),
-      }
-    )
+    const response = await readInputPage(chatId, fetchImpl, after)
     if (!response.ok)
       throw new Error(`Couldn't reach the bot (${response.status})`)
     const { records } = (await response.json()) as {
