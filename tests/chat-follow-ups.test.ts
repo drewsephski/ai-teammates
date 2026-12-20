@@ -1,12 +1,15 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  canFundFollowUps,
   canSuggestFollowUps,
   followUpContext,
   latestFollowUps,
   parseFollowUps,
 } from "../lib/chat-follow-ups"
+import { unattendedOrigin } from "../lib/routine-policy"
 import type { ChatUIMessage } from "../lib/sandbox-tools"
+import type { TurnUsage } from "../lib/turn-spend"
 
 const suggestions = [
   {
@@ -30,6 +33,53 @@ const reply: ChatUIMessage = {
     { type: "data-followUps", data: { botId: "bot", suggestions } },
   ],
 }
+
+test("a final text step can exhaust the task budget without a stop flag", () => {
+  for (const priorSpend of [0, 200_000]) {
+    const turn = { budget: 250_000, priorSpend, stopped: false, routine: false }
+    const remaining = turn.budget - priorSpend
+    for (const delta of [-1, 0, 1]) {
+      assert.equal(
+        canFundFollowUps({ ...turn, currentSpend: remaining + delta }),
+        delta < 0
+      )
+    }
+  }
+})
+
+test("stops and routine decisions skip generation but keep saved suggestions", (t) => {
+  const generate = t.mock.fn()
+  const routine = "routine_daily_1793631600000"
+  const approval = "approval_request_approve"
+  function suggest(
+    messageId: string,
+    origin?: string,
+    stop?: TurnUsage["stop"]
+  ) {
+    if (
+      canSuggestFollowUps(reply) &&
+      canFundFollowUps({
+        budget: null,
+        priorSpend: 0,
+        currentSpend: 0,
+        stopped: Boolean(stop),
+        routine: unattendedOrigin(origin ?? messageId) === "routine",
+      })
+    )
+      generate(messageId)
+  }
+  suggest("turn", undefined, "budget")
+  suggest("turn", undefined, "loop")
+  suggest(`continue_1_${routine}`)
+  suggest(approval, routine)
+  assert.equal(generate.mock.callCount(), 0)
+  assert.deepEqual(latestFollowUps([reply]), { botId: "bot", suggestions })
+
+  // A ChatGPT reply with zero model spend and an ordinary approval qualify.
+  suggest("chatgpt")
+  suggest(approval, "ordinary")
+  assert.equal(generate.mock.callCount(), 2)
+})
 
 test("follow-ups belong only to the latest assistant reply and survive transcript reload", () => {
   assert.deepEqual(latestFollowUps([JSON.parse(JSON.stringify(reply))]), {

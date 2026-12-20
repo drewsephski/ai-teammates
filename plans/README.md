@@ -1,5 +1,67 @@
 # Implementation plans
 
+## Current implementation queue · 2026-12-20
+
+All eleven plans are implemented and verified locally in order. The final checkout passed typechecking and all 1,448 offline tests, up from 1,408 at the audit baseline. ESLint and Prettier passed for all 28 changed TypeScript files. Each plan records its focused checks and full-suite result.
+
+After the individual checks, `pnpm build` passed on Node 24.24.0, generating 114 pages and bundling the custom server. `node --check .server/server.mjs` passed. Track Railway and Trigger.dev deployments separately from these build results. The signed-in gift check remains release QA.
+
+The finding numbers refer to the original audit at `0c938e4` on main. Plan numbers continue the existing sequence. The November release record follows this section and remains separate.
+
+| Plan | Finding | Work | Priority | Effort | Change risk | Requires | Status |
+|---|---|---|---|---|---|---|---|
+| [009](009-fresh-anthropic-consent.md) | #1 | Recheck Anthropic permission for each new operation | P1 | S | MED | — | DONE |
+| [010](010-retry-turn-credits.md) | #2 | Retry failed turn credits without duplicating refunds | P1 | M | MED | — | DONE |
+| [011](011-respect-task-budget-on-follow-ups.md) | #6 | Stop paid suggestions when a task reaches its budget | P1 | S | LOW | 010 | DONE |
+| [012](012-serialize-routine-capacity.md) | #3 | Serialize routine creation at the account limit | P1 | M | MED | — | DONE |
+| [013](013-bind-routine-history-to-run.md) | #4 | Resume approvals with the originating routine’s history | P1 | M | MED | — | DONE |
+| [014](014-idempotent-group-membership.md) | #5 | Keep group membership unchanged on create retries | P1 | S | LOW | — | DONE |
+| [015](015-batch-chat-access-checks.md) | #7 | Check group entitlements once per session request | P2 | S | MED | — | DONE |
+| [016](016-trim-workspace-polling.md) | #8 | Load only the data needed for workspace activity | P2 | M | LOW | — | DONE |
+| [017](017-show-only-upcoming-gift-routines.md) | #9 | Offer gift scheduling only for upcoming routines | P2 | S | MED | — | DONE |
+| [018](018-recover-gift-greeting.md) | #10 | Recover the gift routine brief when a chat opens first | P2 | M | MED | — | DONE |
+| [019](019-complete-worker-deployment-checklist.md) | #11 | Complete the Trigger.dev production configuration checklist | P3 | S | LOW | — | DONE |
+
+S means hours and M means about one day, including regression tests. Confidence in the underlying findings is high. These are estimates for one executor. Risk refers to changing the implementation.
+
+### Order and dependencies
+
+```text
+Privacy and billing     009 → 010 → 011
+Reliability             012 → 013 → 014
+Performance             015 → 016
+Gift experience         017 → 018
+Deployment docs         019
+```
+
+- The arrows above show the requested order. The only required predecessor is **010 before 011**. Settle and test refunds before changing optional spend. Keep the subsequent routine-history edits in 013 separate from both changes in `trigger/chat.ts`.
+- Run 012 before 017 so the gift preview work keeps the concurrent capacity checks green. Both touch gift tests. Apply 018 after 017 so a recovered greeting respects the final occurrence of a finite series.
+- Sequence 014 before 015 in `lib/teammates.ts`. Retain 015's member authorization when touching `services/chats.ts` in 018. These are coordination points, not new feature dependencies.
+- 016 and 019 can be verified independently. Plan 008 remains deferred and does not block this queue.
+
+### Execution and release tracking
+
+Read each plan in full and run its drift check including uncommitted edits. Expected changes from earlier plans are allowed. Do not discard another session's work. Executors update their own row and execution record with evidence. Use TODO, IN PROGRESS, DONE, BLOCKED with reason, or REJECTED with reason. DONE means local verification passed. Record releases separately. No plan authorizes a commit, push, deployment, database write to production or paid check.
+
+Worker changes require a separately authorized Trigger.dev deployment. A main push releases Railway automatically. Plans 009, 012, 014, 015 and 017 touch shared code. Plans 010, 011 and 013 target the worker. Plans 016 and 018 target Railway and 019 is documentation only. Recheck imports at execution time.
+
+### Baseline and scope
+
+At `0c938e4`, `pnpm typecheck --incremental false`, scoped ESLint and all 1,408 existing offline tests passed during the audit. Additional checks reproduced stale consent, selection of the wrong routine's history, four routines on a three-routine plan, and nine members in an eight-member group. The remaining findings came from source and existing fixtures. These results predate implementation.
+
+This was a standard review of high-change and high-impact areas of the web and worker repository. It did not verify hosted settings, a production build, signed-in browser flows, physical devices, external providers, or the separate mobile checkout.
+
+### Findings considered and rejected or deferred
+
+- The failed-credit problem concerns a rejected ledger write. Worker death and durable reconciliation are separate and remain outside this queue.
+- The delayed-approval case concerns which messages the model sees. It did not establish execution of a different stored action. Keep the approval gate unchanged.
+- The service correctly omits expired gift routines. The discrepancy is in the choices displayed before claim. Recreating expired schedules would change the intended behavior.
+- Preserving per-request gift freshness is intentional. Do not replace repeated entitlement reads with a shared positive cache.
+- The dependency audit reported advisories, but the review did not establish affected runtime behavior for a specific additional remediation. Avoid a blanket dependency upgrade under these plans.
+- Active-thread navigation, full conversation search and restoring empty group chats are separate product decisions. No implementation plans for them were requested.
+
+## Historical implementation queue · 2026-11-02
+
 Prepared with the improve skill on **2026-11-02 (America/Chicago)** against commit **7d4d373** in `/Users/drewsepeczi/ai-teammates`.
 
 The owner selected audit findings #1–5 in order, explicitly kept #4 and #5 separate, selected #6 paired with documentation finding #8, and requested an immediate unsupported-file rejection before later full web attachment support. Implementation of 001–007 was authorized on 2026-11-02; 008 remains deferred. The implementation evidence below records local verification before release. The owner subsequently authorized committing and deploying 001–007; see the release note at the end. No branch or worktree was created.

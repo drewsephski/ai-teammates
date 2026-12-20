@@ -444,12 +444,35 @@ export type ApprovalRunner = (approval: {
 // The task an approval belongs to: the message that started the turn that
 // asked, followed through earlier approvals. A routine run's ID when the
 // approval came from a routine (recordRoutineRunOutcome).
-export async function approvalOrigin(userId: string, approvalId: string) {
-  const [row] = await db
-    .select({ originMessageId: approvals.originMessageId })
+export async function approvalOrigin(
+  userId: string,
+  chatId: string,
+  approvalId: string
+) {
+  return (await approvalOrigins(userId, chatId, [approvalId])).get(approvalId)
+}
+
+export async function approvalOrigins(
+  userId: string,
+  chatId: string,
+  approvalIds: string[]
+) {
+  const origins = new Map<string, string>()
+  if (!approvalIds.length) return origins
+  const rows = await db
+    .select({ id: approvals.id, originMessageId: approvals.originMessageId })
     .from(approvals)
-    .where(and(eq(approvals.id, approvalId), eq(approvals.userId, userId)))
-  return row?.originMessageId ?? undefined
+    .where(
+      and(
+        eq(approvals.userId, userId),
+        eq(approvals.chatId, chatId),
+        inArray(approvals.id, [...new Set(approvalIds)])
+      )
+    )
+  for (const row of rows) {
+    if (row.originMessageId) origins.set(row.id, row.originMessageId)
+  }
+  return origins
 }
 
 // The owner's answer. Approving an app action runs the stored call right

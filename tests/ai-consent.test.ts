@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mock, test } from "node:test"
+import { test, type TestContext } from "node:test"
 import { ZodError } from "zod"
 
 import {
@@ -7,7 +7,6 @@ import {
   allowsAnthropic,
   ANTHROPIC_CONSENT_VERSION,
   consentVersionOf,
-  createConsentCache,
 } from "../lib/ai-consent"
 import { anthropicAllowed } from "../lib/ai-consent-store"
 import { AI_CONSENT_SAVE_ERROR, recordAIConsent } from "../services/ai-consent"
@@ -49,61 +48,74 @@ test("the app reports a whole version, or null to withdraw", () => {
     assert.equal(aiConsentSchema.safeParse(body).success, false)
 })
 
-test("the cache asks Clerk again after it expires and never keeps a failure", async () => {
-  let clock = 0
-  let calls = 0
-  let fail = false
-  const cache = createConsentCache(
-    async () => {
-      calls++
-      if (fail) throw new Error("Clerk is down")
-      return 3
-    },
-    { ttlMs: 1000, now: () => clock }
-  )
-  assert.equal(await cache.get("user_a"), 3)
-  assert.equal(await cache.get("user_a"), 3)
-  assert.equal(calls, 1)
-  clock = 1000
-  fail = true
-  await assert.rejects(cache.get("user_a"), /Clerk is down/)
-  await assert.rejects(cache.get("user_a"), /Clerk is down/)
-  assert.equal(calls, 3)
-  // A save is seen at once in this process, a withdrawal included
-  cache.set("user_a", null)
-  assert.equal(await cache.get("user_a"), null)
-  assert.equal(calls, 3)
-})
-
-test("without an Anthropic key no account is routed to it, and Clerk isn't asked", async () => {
+function setAnthropicKey(t: TestContext, enabled = true) {
   const saved = process.env.ANTHROPIC_API_KEY
-  const fetchMock = mock.method(globalThis, "fetch", async () => {
-    throw new Error("Clerk must not be called")
-  })
-  try {
-    delete process.env.ANTHROPIC_API_KEY
-    assert.equal(await anthropicAllowed("user_a"), false)
-    assert.equal(fetchMock.mock.callCount(), 0)
-  } finally {
-    fetchMock.mock.restore()
+  t.after(() => {
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY
     else process.env.ANTHROPIC_API_KEY = saved
-  }
+  })
+  if (enabled) process.env.ANTHROPIC_API_KEY = "test"
+  else delete process.env.ANTHROPIC_API_KEY
+}
+
+test("each new operation sees withdrawals and regrants across readers", async (t) => {
+  setAnthropicKey(t)
+  const metadata = new Map<string, unknown>([
+    ["user_a", { aiConsentVersion: 3 }],
+    ["user_b", { aiConsentVersion: 2 }],
+  ])
+  const read = async (id: string) => ({ privateMetadata: metadata.get(id) })
+  const worker = t.mock.fn(read)
+  const web = t.mock.fn(read)
+  assert.equal(await anthropicAllowed("user_a", worker), true)
+  metadata.delete("user_a")
+  assert.equal(await anthropicAllowed("user_a", web), false)
+  assert.equal(await anthropicAllowed("user_a", worker), false)
+  metadata.set("user_a", { aiConsentVersion: 3 })
+  assert.equal(await anthropicAllowed("user_a", worker), true)
+  assert.equal(worker.mock.callCount(), 3)
+  assert.equal(await anthropicAllowed("user_b", web), false)
+  metadata.set("user_b", { aiConsentVersion: 1 })
+  assert.equal(await anthropicAllowed("user_b", web), false)
+  metadata.set("user_b", { aiConsentVersion: "3" })
+  assert.equal(await anthropicAllowed("user_b", web), false)
 })
 
-test("an unreadable permission falls back to the gateway", async () => {
-  const saved = process.env.ANTHROPIC_API_KEY
-  const fetchMock = mock.method(globalThis, "fetch", async () => {
+test("an earlier grant returned late cannot undo a withdrawal", async (t) => {
+  setAnthropicKey(t)
+  const old = Promise.withResolvers<{
+    privateMetadata: Record<string, number>
+  }>()
+  const read = t.mock.fn(async () => ({ privateMetadata: {} }))
+  read.mock.mockImplementationOnce(() => old.promise)
+  const first = anthropicAllowed("user_a", read)
+  assert.equal(await anthropicAllowed("user_a", read), false)
+  old.resolve({ privateMetadata: { aiConsentVersion: 3 } })
+  assert.equal(await first, true)
+  assert.equal(await anthropicAllowed("user_a", read), false)
+  assert.equal(read.mock.callCount(), 3)
+})
+
+test("without an Anthropic key no account is routed to it, and Clerk isn't asked", async (t) => {
+  setAnthropicKey(t, false)
+  const read = t.mock.fn(async () => ({
+    privateMetadata: { aiConsentVersion: 3 },
+  }))
+  assert.equal(await anthropicAllowed("user_a", read), false)
+  assert.equal(read.mock.callCount(), 0)
+})
+
+test("an unreadable permission uses the gateway and retries on the next operation", async (t) => {
+  setAnthropicKey(t)
+  const read = t.mock.fn(async () => ({
+    privateMetadata: { aiConsentVersion: 3 },
+  }))
+  read.mock.mockImplementationOnce(async () => {
     throw new TypeError("fetch failed")
   })
-  try {
-    process.env.ANTHROPIC_API_KEY = "sk-ant-test"
-    assert.equal(await anthropicAllowed("user_unreadable"), false)
-  } finally {
-    fetchMock.mock.restore()
-    if (saved === undefined) delete process.env.ANTHROPIC_API_KEY
-    else process.env.ANTHROPIC_API_KEY = saved
-  }
+  assert.equal(await anthropicAllowed("user_a", read), false)
+  assert.equal(await anthropicAllowed("user_a", read), true)
+  assert.equal(read.mock.callCount(), 2)
 })
 
 test("recording a permission saves the parsed version for that account", async () => {

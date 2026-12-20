@@ -237,32 +237,42 @@ The app runs on Railway and the tasks run on Trigger.dev, so there are two thing
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/ai-teammates?referralCode=ANTONIO&utm_medium=integration&utm_source=template&utm_campaign=generic)
 
-Fill in the variables it asks for. `TRIGGER_SECRET_KEY` is your Trigger.dev **production** key here, not the development one.
+Fill in the variables Railway requests. Use the project's **production** `TRIGGER_SECRET_KEY` on Railway and production Clerk keys. Never copy local Clerk or Trigger.dev credentials into production.
 
-**2. Deploy the tasks to Trigger.dev**
+**2. Configure the Trigger.dev worker**
+
+Before deploying the tasks, set these variables in the Trigger.dev project's production environment. Railway and Trigger.dev have separate settings.
+
+<!-- worker-env -->
+
+**Required for the worker**
+
+- `DATABASE_URL` for pooled queries and `DATABASE_URL_UNPOOLED` for direct session locks. Both must point to the same Neon database as Railway.
+- `CLERK_SECRET_KEY` from the production Clerk instance for account and plan checks.
+- `E2B_API_KEY` for cloud computers.
+- `NEON_AI_GATEWAY_BASE_URL` and `NEON_AI_GATEWAY_TOKEN` for models and embeddings.
+
+**Required for the features you enable**
+
+- `TAVILY_API_KEY` enables web tools. Add `FIRECRAWL_API_KEY` for page reads and `CONTEXT_DEV_API_KEY` for context.dev readers.
+- `COMPOSIO_API_KEY` enables connected apps.
+- `ANTHROPIC_API_KEY` enables Anthropic routing for accounts that have granted permission.
+- `EXPO_ACCESS_TOKEN` authenticates push notifications when Expo push security is enabled.
+- `NEXT_PUBLIC_SENTRY_DSN` enables worker diagnostics.
+- `CHATGPT_TOKEN_ENCRYPTION_KEY` must match Railway for saved secrets, even when ChatGPT plan usage is disabled.
+- For ChatGPT sign-in, follow [client provisioning](docs/chatgpt-auth.md) to set `CHATGPT_CLIENT_ID` and `CHATGPT_REDIRECT_URI`. Add `CHATGPT_CLIENT_SECRET` for a confidential client. Keep `CHATGPT_PLAN_USAGE_ENABLED` disabled until OpenAI approves and enables plan usage for this client.
+
+<!-- worker-env -->
+
+**3. Deploy the tasks to Trigger.dev**
+
+A push to `main` releases the Railway app. Deploy the worker separately with `TRIGGER_PROJECT_REF` set in the deployment environment. Krafty uses the following command.
 
 ```bash
 npx trigger.dev@4.7.4 deploy --profile ai-teammates
 ```
 
 Krafty's production tasks inherit the project's default execution region (US West, `us-west-2`). Leave the region unset in both chat entry points so existing sessions and new ones follow the same routing. If chat starts slow down, compare `queued_at`, `dequeued_at` and `executed_at` in Trigger's runs table. Test a region override on a throwaway session before changing the project default under **Regions**. This setting also affects scheduled tasks.
-
-**3. Give the tasks their variables**
-
-Add these to the project's production environment in Trigger.dev:
-
-```bash
-DATABASE_URL=
-CLERK_SECRET_KEY=
-E2B_API_KEY=
-NEON_AI_GATEWAY_BASE_URL=
-NEON_AI_GATEWAY_TOKEN=
-ANTHROPIC_API_KEY=
-COMPOSIO_API_KEY=
-
-# Optional: only if you use Sentry
-NEXT_PUBLIC_SENTRY_DSN=
-```
 
 **4. Tell search engines about changed pages**
 

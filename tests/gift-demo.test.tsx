@@ -3,7 +3,7 @@ import "./helpers/css.mjs"
 import type { GiftPreview } from "@/services/gifts"
 import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
-import { cleanup, fireEvent, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
 
 Object.assign(window, {
   matchMedia: () => ({
@@ -203,7 +203,8 @@ test("a signed-in recipient must explicitly claim, even after returning from sig
     const account = {
       email: "riley@example.com",
       switchAccount: <button type="button">Use a different account</button>,
-      claim: async () => {
+      claim: async (choice?: unknown) => {
+        assert.equal(choice, undefined)
         claims++
         return claims === 1
           ? { ok: false as const, error: "Try again" }
@@ -324,6 +325,109 @@ test("confirmation leads with the phone download, keeps the desktop QR and falls
     )
     assert.equal(!!view.queryByText(/same Apple Account/), device !== "android")
     assert.ok(view.getByText(/I already have an account/))
+    view.unmount()
+  }
+})
+
+function openSeries(lastDate: string, mixed = false) {
+  const calls: unknown[] = []
+  const schedule = { kind: "daily" as const, days: [0], time: "17:00" }
+  const bots = [
+    {
+      ...props.preview.bots[0],
+      routine: { title: "Sunday series", schedule, lastDate, weeks: 3 },
+    },
+    ...(mixed
+      ? [
+          {
+            ...props.preview.bots[0],
+            name: "Lou",
+            routine: { title: "Weekly recap", schedule },
+          },
+        ]
+      : []),
+  ]
+  const view = render(
+    <GiftContent
+      {...props}
+      opened
+      preview={{ ...props.preview, bots }}
+      account={{
+        email: null,
+        switchAccount: null,
+        claim: async (choice) => {
+          calls.push(choice)
+          return { ok: true, endsAt: new Date("2027-06-01"), chatId: "first" }
+        },
+      }}
+    />
+  )
+  return { view, calls }
+}
+
+test("ended series leave only a plain gift claim with scheduling off", async () => {
+  const { view, calls } = openSeries("2000-01-02")
+  assert.equal(view.queryAllByRole("button", { name: /routines/i }).length, 0)
+  assert.equal(
+    view.queryAllByRole("region", { name: "Scheduled routines" }).length,
+    0
+  )
+  assert.equal(view.queryAllByText(/use your AI allowance/).length, 0)
+  assert.ok(view.getByText(/This series has ended/))
+  assert.deepEqual(calls, [])
+  fireEvent.click(view.getByRole("button", { name: "Claim your gift" }))
+  await view.findByText("It’s yours, Riley.")
+  assert.deepEqual(calls, [
+    {
+      enabled: false,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    },
+  ])
+})
+
+test("an open gift refreshes at the last slot and when returning to the tab", async (t) => {
+  const cutoff = new Date(2027, 2, 21, 17).getTime()
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: cutoff - 1000 })
+  for (const tabReturn of [false, true]) {
+    t.mock.timers.setTime(cutoff - 1000)
+    const { view, calls } = openSeries("2027-03-21")
+    assert.ok(view.getByRole("button", { name: "Claim & start routines" }))
+    act(() => {
+      if (tabReturn) {
+        t.mock.timers.setTime(cutoff + 1)
+        document.dispatchEvent(new Event("visibilitychange"))
+      } else {
+        t.mock.timers.tick(1000)
+      }
+    })
+    assert.deepEqual(calls, [])
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Claim your gift" }))
+    })
+    assert.deepEqual(calls, [
+      {
+        enabled: false,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+    ])
+    view.unmount()
+  }
+})
+
+test("only future routines are offered for a mixed gift", async () => {
+  for (const enabled of [true, false]) {
+    const { view, calls } = openSeries("2000-01-02", true)
+    assert.equal(view.queryAllByText(/Sunday series/).length, 0)
+    assert.ok(view.getByText(/Weekly recap/))
+    fireEvent.click(
+      view.getByRole("button", {
+        name: enabled ? "Claim & start routines" : "Claim with routines paused",
+      })
+    )
+    await view.findByText("It’s yours, Riley.")
+    assert.deepEqual(calls, [
+      { enabled, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    ])
     view.unmount()
   }
 })

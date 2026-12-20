@@ -12,6 +12,7 @@ import {
   routines,
   type Gift,
   type GiftCreateInput,
+  type Routine,
 } from "@/db/schema"
 import { createBotAvatar } from "@/lib/bot-avatar"
 import { startBotSetupSession } from "@/lib/bot-setup-session"
@@ -40,6 +41,7 @@ import {
 } from "@/lib/gift-policy"
 import {
   describeSchedule,
+  lastSeriesDate,
   nextRunAt,
   ROUTINE_LIMITS,
 } from "@/lib/routine-policy"
@@ -172,6 +174,46 @@ function starterId(userId: string, giftId: string, index: number) {
   return teamOperationId(userId, "gift-bot", `${giftId}:${index}`)
 }
 
+function routineBrief({
+  title,
+  schedule,
+  timezone,
+  enabled,
+}: Pick<Routine, "title" | "schedule" | "timezone" | "enabled">) {
+  return { title, schedule: describeSchedule(schedule, timezone), enabled }
+}
+
+// An immediate chat open can beat the greeting queued by claimGift. Only
+// the routine created for this exact starter can supply its opening brief.
+export async function giftRoutineBrief(
+  userId: string,
+  botId: string,
+  chatId: string
+) {
+  const suffix = botId.startsWith("bot_") && botId.slice(4)
+  if (!suffix || chatId !== `chat_${suffix}`) return
+  const id = teamOperationId(userId, "gift-routine", suffix)
+  const [row] = await db
+    .select({
+      title: routines.title,
+      schedule: routines.schedule,
+      timezone: routines.timezone,
+      enabled: routines.enabled,
+    })
+    .from(routines)
+    .where(
+      and(
+        eq(routines.id, id),
+        eq(routines.userId, userId),
+        eq(routines.botId, botId),
+        eq(routines.chatId, chatId)
+      )
+    )
+  // A paused routine has no stored next run even while its series is active.
+  if (!row || !nextRunAt(row.schedule, row.timezone, new Date())) return
+  return routineBrief(row)
+}
+
 // Reopen the original direct chats in gift order. Respect edits and deletions
 // instead of treating the card's original descriptions as the current team.
 async function claimedStarters(
@@ -218,6 +260,7 @@ export type GiftPreview =
         avatar: string
         routine?: Pick<GiftRoutine, "title" | "schedule"> & {
           weeks?: number
+          lastDate?: string
           description?: string
         }
       }[]
@@ -243,6 +286,7 @@ function previewStarter({ name, job, avatar, routine }: GiftStarterBot) {
         },
         ...(routine.schedule.series && {
           weeks: routine.schedule.series.questions.length,
+          lastDate: lastSeriesDate(routine.schedule.series),
           description: describeSchedule(routine.schedule, "UTC"),
         }),
       },
@@ -421,11 +465,7 @@ export async function claimGift(
         chatId,
         brief:
           routine && choice
-            ? {
-                title: routine.title,
-                schedule: describeSchedule(routine.schedule, choice.timezone),
-                enabled: choice.enabled,
-              }
+            ? routineBrief({ ...routine, ...choice })
             : starter.brief,
       })
     }

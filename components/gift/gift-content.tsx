@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import {
   ArrowRightIcon,
@@ -14,8 +14,12 @@ import { ChatAvatar } from "@/components/chat-avatar"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import landing from "@/components/landing/bot/bot-landing.module.css"
 import { iosAppStoreUrl, type MobilePlatform } from "@/lib/app-download"
-import { GIFT_MAX_BOTS, type GiftRoutineChoice } from "@/lib/gift-policy"
-import { describeSchedule } from "@/lib/routine-policy"
+import {
+  GIFT_MAX_BOTS,
+  giftRoutineAvailability,
+  type GiftRoutineChoice,
+} from "@/lib/gift-policy"
+import { describeSchedule, timeZoneSchema } from "@/lib/routine-policy"
 import type { GiftPreview, ClaimGiftResult } from "@/services/gifts"
 import { GiftDownloads } from "./gift-downloads"
 import { GiftBotExamples } from "./gift-examples"
@@ -126,6 +130,65 @@ function giftAuthHref(page: "sign-in" | "sign-up", token: string) {
   return `/${page}?redirect_url=${encodeURIComponent(`/gift/${token}?opened=1`)}`
 }
 
+function browserZone() {
+  return timeZoneSchema.safeParse(
+    Intl.DateTimeFormat().resolvedOptions().timeZone
+  ).data
+}
+
+function useGiftSchedule(bots: Open["bots"]) {
+  const finite = bots.some(({ routine }) => routine?.lastDate)
+  const [local, setLocal] = useState<{
+    bots: Open["bots"]
+    timezone: string
+  } | null>()
+
+  useEffect(() => {
+    if (!finite) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function refresh() {
+      clearTimeout(timer)
+      const timezone = browserZone()
+      if (!timezone) return setLocal(null)
+      const now = new Date()
+      let next = Infinity
+      const starters = bots.map((bot) => {
+        const { routine } = bot
+        if (!routine?.lastDate) return bot
+        const { upcoming, lastRun } = giftRoutineAvailability(
+          { lastDate: routine.lastDate, time: routine.schedule.time },
+          timezone,
+          now
+        )
+        if (upcoming && lastRun) next = Math.min(next, lastRun.getTime())
+        return upcoming ? bot : { ...bot, routine: undefined }
+      })
+      setLocal({ bots: starters, timezone })
+      // A series can outlast the browser's maximum timer delay.
+      if (Number.isFinite(next))
+        timer = setTimeout(
+          refresh,
+          Math.min(next - now.getTime(), 2_147_483_647)
+        )
+    }
+    refresh()
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", refresh)
+    }
+  }, [bots, finite])
+
+  return {
+    bots: finite
+      ? (local?.bots ?? bots.map((bot) => ({ ...bot, routine: undefined })))
+      : bots,
+    timezone: finite ? local?.timezone : undefined,
+    checking: finite && local === undefined,
+    unavailable: finite && local === null,
+  }
+}
+
 function Revealed({
   token,
   gift,
@@ -141,23 +204,25 @@ function Revealed({
 }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
-  const routines = gift.bots.flatMap(({ name, routine }) =>
+  const { bots, timezone, checking, unavailable } = useGiftSchedule(gift.bots)
+  const configured = gift.bots.some((bot) => bot.routine)
+  const routines = bots.flatMap(({ name, routine }) =>
     routine ? [{ name, routine }] : []
   )
   const hasRoutines = routines.length > 0
   async function claim(enabled: boolean) {
-    if (!account || pending) return
+    if (!account || pending || checking || unavailable) return
     setPending(true)
     setError("")
     try {
-      const result = await account.claim(
-        hasRoutines
-          ? {
-              enabled,
-              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            }
-          : undefined
-      )
+      let choice: GiftRoutineChoice | undefined
+      if (configured) {
+        const zone = timezone ?? browserZone()
+        if (!zone)
+          return setError("Check your device’s time zone and try again.")
+        choice = { enabled, timezone: zone }
+      }
+      const result = await account.claim(choice)
       if (result.ok)
         onClaimed({ endsAt: new Date(result.endsAt), chatId: result.chatId })
       else setError(result.error)
@@ -180,8 +245,18 @@ function Revealed({
       }
       focusOnMount={focusOnMount}
     >
-      <GiftDetails gift={gift} />
+      <GiftDetails gift={{ ...gift, bots }} />
       <div className={styles.claim}>
+        {unavailable && (
+          <p className={styles.error} role="alert">
+            Check your device’s time zone and reload this page.
+          </p>
+        )}
+        {configured && !hasRoutines && !checking && !unavailable && (
+          <p className={styles.fine}>
+            This series has ended. You can still claim your bots.
+          </p>
+        )}
         {hasRoutines && (
           <section className={styles.routines} aria-label="Scheduled routines">
             {routines.map(({ name, routine }, index) => (
@@ -220,14 +295,16 @@ function Revealed({
             <button
               type="button"
               className={`${landing.button} ${styles.wide}`}
-              onClick={() => claim(true)}
-              disabled={pending}
+              onClick={() => claim(hasRoutines)}
+              disabled={pending || checking || unavailable}
             >
-              {pending
-                ? "Claiming your gift…"
-                : hasRoutines
-                  ? "Claim & start routines"
-                  : "Claim your gift"}
+              {checking
+                ? "Checking schedules…"
+                : pending
+                  ? "Claiming your gift…"
+                  : hasRoutines
+                    ? "Claim & start routines"
+                    : "Claim your gift"}
             </button>
             {hasRoutines && (
               <button

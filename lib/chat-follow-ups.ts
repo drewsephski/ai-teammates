@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
+import { taskBudgetReached } from "@/lib/turn-spend"
 
 export const followUpSchema = z.object({
   label: z.string().trim().min(1).max(48),
@@ -23,6 +24,21 @@ export function parseFollowUps(value: unknown): ChatFollowUp[] {
     prompts.add(promptKey)
     return true
   })
+}
+
+// Only generation spends allowance. Existing suggestions can still be shown.
+export function canFundFollowUps(turn: {
+  budget: number | null
+  priorSpend: number
+  currentSpend: number
+  stopped: boolean
+  routine: boolean
+}) {
+  return (
+    !turn.stopped &&
+    !turn.routine &&
+    !taskBudgetReached(turn.budget, turn.priorSpend + turn.currentSpend)
+  )
 }
 
 export function canSuggestFollowUps(message: ChatUIMessage | undefined) {

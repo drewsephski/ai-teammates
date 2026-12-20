@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
+import { giftRoutineAvailability } from "../lib/gift-policy"
 import {
   assertRoutineCapacity,
   describeSchedule,
+  lastSeriesDate,
   nextRunAt,
   routineRunMessageId,
   ROUTINE_RUN_MAX_MS,
@@ -31,6 +33,32 @@ test("a daily routine runs at the next matching wall-clock time in its zone", ()
     nextRunAt(daily("10:00"), "America/New_York", after)?.toISOString(),
     "2026-10-16T14:00:00.000Z"
   )
+})
+
+test("a gift preview expires at the same local instant as its last question", () => {
+  const series = {
+    start: "2027-03-05",
+    weeklyFrom: "2027-03-07",
+    questions: ["One?", "Two?", "Three?"],
+  }
+  const schedule = { kind: "daily" as const, days: [0], series, time: "02:30" }
+  const preview = { lastDate: lastSeriesDate(series), time: schedule.time }
+  assert.equal(preview.lastDate, "2027-03-14")
+  assert.equal(
+    lastSeriesDate({ start: series.start, questions: ["One?"] }),
+    series.start
+  )
+  // 02:30 is skipped on this Sunday in Chicago and resolves to 03:30.
+  const cutoff = Date.parse("2027-03-14T08:30:00Z")
+  for (const offset of [-1, 0, 1]) {
+    const now = new Date(cutoff + offset)
+    for (const zone of ["America/Chicago", "America/Los_Angeles"]) {
+      const { upcoming, lastRun } = giftRoutineAvailability(preview, zone, now)
+      assert.equal(upcoming, !!nextRunAt(schedule, zone, now))
+      assert.equal(upcoming, offset < 0 || zone === "America/Los_Angeles")
+      if (zone === "America/Chicago") assert.equal(lastRun?.getTime(), cutoff)
+    }
+  }
 })
 
 test("weekday routines skip the weekend", () => {

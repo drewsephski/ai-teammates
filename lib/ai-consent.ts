@@ -29,25 +29,3 @@ export function consentVersionOf(metadata: unknown): number | null {
 export function allowsAnthropic(version: number | null | undefined) {
   return typeof version === "number" && version >= ANTHROPIC_CONSENT_VERSION
 }
-
-// Remembers each account's version briefly, so turns in a row don't each ask
-// Clerk. A failed read is never cached: the caller falls back to the gateway
-// and the next call asks again.
-export function createConsentCache(
-  read: (userId: string) => Promise<number | null>,
-  { ttlMs = 30_000, now = Date.now } = {}
-) {
-  const entries = new Map<string, { version: number | null; at: number }>()
-  return {
-    async get(userId: string) {
-      const entry = entries.get(userId)
-      if (entry && now() - entry.at < ttlMs) return entry.version
-      const version = await read(userId)
-      entries.set(userId, { version, at: now() })
-      return version
-    },
-    set(userId: string, version: number | null) {
-      entries.set(userId, { version, at: now() })
-    },
-  }
-}

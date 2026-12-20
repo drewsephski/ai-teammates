@@ -18,7 +18,11 @@ import {
   assertAppCapacity,
   planLimits,
 } from "../lib/billing-policy"
-import { ROUTINE_LIMITS } from "../lib/routine-policy"
+import {
+  ROUTINE_LIMITS,
+  ROUTINE_LIMIT_ERROR,
+  PAID_ROUTINE_LIMIT_ERROR,
+} from "../lib/routine-policy"
 import { giftMessages } from "../lib/gift-policy"
 import { giftRequestToken, giftToken, verifyGiftToken } from "../lib/gift-links"
 import { publicBot, publicChat } from "../lib/api-shapes"
@@ -528,6 +532,129 @@ const scheduled = [
 ]
 const routineChoice = { timezone: "America/Chicago", enabled: true }
 
+async function giftOpening(
+  userId: string,
+  enabled: boolean,
+  failDeferred = false
+) {
+  const { startChatSession } = await import("../services/chats")
+  const { botSetupMessageId } = await import("../lib/bot-setup-tools")
+  const { botOpeningPrompt } = await import("../lib/bot-opening")
+  type Greet = typeof import("../lib/bot-setup-session").startBotSetupSession
+  const queue: (() => Promise<void>)[] = []
+  const openings: Parameters<Greet>[] = []
+  const greet: Greet = async (...args) => {
+    openings.push(args)
+    return { publicAccessToken: "test" }
+  }
+  const { token } = await create({ bots: [scheduled[0]] })
+  const claim = () =>
+    service.claimGift(userId, token, {
+      ...deps,
+      routineChoice: { ...routineChoice, enabled },
+      afterResponse: (work) => queue.push(work),
+      greet: async (...args) => {
+        const result = await greet(...args)
+        if (failDeferred) throw new Error("Failed before append")
+        return result
+      },
+    })
+  const result = await claim()
+  assert.ok(result.ok && result.chatId)
+  const { chatId } = result
+  await db
+    .insert(accountPlans)
+    .values({ userId, tier: "free", checkedAt: new Date() })
+  const open = () =>
+    startChatSession(
+      { userId, has: () => false },
+      { chatId, clientData: {} },
+      undefined,
+      { greet }
+    )
+  const compare = () => {
+    assert.equal(openings.length, 2)
+    const messages = openings.map(([id, bot, firstName, brief]) => {
+      assert.equal(id, chatId)
+      assert.deepEqual(brief, {
+        title: weekly.title,
+        schedule: "Sat at 9am",
+        enabled,
+      })
+      return {
+        id: botSetupMessageId(bot.id),
+        prompt: botOpeningPrompt(bot, firstName, brief),
+      }
+    })
+    assert.deepEqual(messages[0], messages[1])
+  }
+  return { claim, queue, open, compare, openings }
+}
+
+for (const enabled of [true, false]) {
+  test(`opening a gift first matches the deferred greeting (enabled: ${enabled})`, async () => {
+    const { claim, queue, open, compare } = await giftOpening(
+      `open-${enabled}`,
+      enabled
+    )
+    await open()
+    assert.ok((await claim()).ok)
+    assert.equal(queue.length, 1)
+    await queue[0]()
+    compare()
+  })
+}
+
+test("opening a gift after a failed append retries the same paused greeting", async () => {
+  const { queue, open, compare } = await giftOpening(
+    "failed-opening",
+    false,
+    true
+  )
+  await queue[0]()
+  await open()
+  compare()
+})
+
+test("gift opening uses the edited routine and ignores expired or deleted originals", async () => {
+  const userId = "edited-opening"
+  const { open, openings } = await giftOpening(userId, true)
+  const [row] = await db
+    .select()
+    .from(routines)
+    .where(eq(routines.userId, userId))
+  await db.insert(routines).values({
+    ...weekly,
+    userId,
+    botId: row.botId,
+    chatId: row.chatId,
+    title: "Unrelated",
+    timezone: row.timezone,
+  })
+  const original = eq(routines.id, row.id)
+  await db.update(routines).set({ title: "Edited" }).where(original)
+  await open()
+  assert.deepEqual(openings[0][3], {
+    title: "Edited",
+    schedule: "Sat at 9am",
+    enabled: true,
+  })
+  await db
+    .update(routines)
+    .set({
+      schedule: {
+        ...weekly.schedule,
+        series: { start: "2000-01-01", questions: ["Past?"] },
+      },
+    })
+    .where(original)
+  await open()
+  assert.equal(openings[1][3], undefined)
+  await db.delete(routines).where(original)
+  await open()
+  assert.equal(openings[2][3], undefined)
+})
+
 test("gift schedules are recurring local times, never events or malformed tasks", () => {
   for (const patch of [
     { title: "   " },
@@ -690,12 +817,10 @@ test("a routine failure rolls back the gift, then a paused claim cannot be activ
   assert.ok(rows.every((row) => !row.enabled && row.nextRunAt === null))
 })
 
-test("the paid routine limit applies to the entire gift", async () => {
-  const card = await create({ bots: scheduled })
-  const userId = "full-routines"
+async function existingTeammate(userId: string) {
   const { insertTeammate } = await import("../lib/teammates")
-  const botId = "existing-bot"
-  const chatId = "existing-chat"
+  const botId = `bot_${userId}`
+  const chatId = `chat_${userId}`
   await db.transaction((tx) =>
     insertTeammate(
       tx,
@@ -705,6 +830,13 @@ test("the paid routine limit applies to the entire gift", async () => {
       true
     )
   )
+  return { botId, chatId }
+}
+
+test("the paid routine limit applies to the entire gift", async () => {
+  const card = await create({ bots: scheduled })
+  const userId = "full-routines"
+  const { botId, chatId } = await existingTeammate(userId)
   await db.insert(routines).values(
     Array.from({ length: ROUTINE_LIMITS.paid - 1 }, () => ({
       ...weekly,
@@ -723,6 +855,104 @@ test("the paid routine limit applies to the entire gift", async () => {
     (await service.previewGift(card.token, userId, { secret })).state,
     "available"
   )
+})
+
+test("a gift competing with ordinary creation fits in full or stays unclaimed", async () => {
+  const { createRoutine, listRoutines } = await import("../lib/routines")
+  const card = await create({
+    bots: Array.from({ length: 48 }, (_, i) => ({
+      ...draft.bots[0],
+      name: `Reader ${i}`,
+      routine: weekly,
+    })),
+  })
+  const userId = "race-gift"
+  const { botId } = await existingTeammate(userId)
+  await db
+    .insert(accountPlans)
+    .values({ userId, tier: "free", checkedAt: new Date() })
+  const add = (requestId: string) =>
+    createRoutine(userId, { ...weekly, botId, timezone: "UTC", requestId })
+  await add("one")
+  await add("two")
+  const [normal, claim] = await Promise.allSettled([
+    add("three"),
+    service.claimGift(userId, card.token, { ...deps, routineChoice }),
+  ])
+  assert.equal(claim.status, "fulfilled")
+  const rows = await listRoutines(userId)
+  const team = await db
+    .select({ id: bots.id })
+    .from(bots)
+    .where(eq(bots.userId, userId))
+  if (claim.value.ok) {
+    assert.equal(normal.status, "rejected")
+    assert.ok(
+      [ROUTINE_LIMIT_ERROR, PAID_ROUTINE_LIMIT_ERROR].includes(
+        normal.reason.message
+      )
+    )
+    assert.equal(rows.length, 50)
+    assert.equal(team.length, 49)
+  } else {
+    assert.equal(claim.value.error, giftMessages.routineCapacity)
+    assert.equal(normal.status, "fulfilled")
+    assert.equal(rows.length, 3)
+    assert.equal(team.length, 1)
+    assert.equal(
+      (await service.previewGift(card.token, userId, { secret })).state,
+      "available"
+    )
+  }
+})
+
+test("claiming after the last slot saves every bot and only future schedules", async () => {
+  const cutoff = Date.parse("2027-03-21T22:00Z")
+  const final = {
+    ...weekly,
+    title: "Sunday series",
+    schedule: {
+      kind: "daily" as const,
+      days: [0],
+      time: "17:00",
+      series: { start: "2027-03-21", questions: ["Private?"] },
+    },
+  }
+  for (const mixed of [false, true]) {
+    for (const enabled of [true, false]) {
+      const owner = `stale-${mixed}-${enabled}`
+      const starters = [
+        { ...draft.bots[0], routine: final },
+        ...(mixed ? [{ ...draft.bots[1], routine: weekly }] : []),
+      ]
+      const card = await create({ bots: starters }, cutoff - 1000)
+      const preview = await service.previewGift(card.token, null, {
+        secret,
+        now: cutoff - 1,
+      })
+      assert.ok(preview.state === "available")
+      assert.equal(preview.bots[0].routine?.lastDate, "2027-03-21")
+      if (mixed) assert.equal(preview.bots[1].routine?.lastDate, undefined)
+      const result = await service.claimGift(owner, card.token, {
+        ...deps,
+        now: cutoff + 1,
+        routineChoice: { ...routineChoice, enabled },
+      })
+      assert.ok(result.ok)
+      const team = await db.select().from(bots).where(eq(bots.userId, owner))
+      assert.equal(team.length, starters.length)
+      const rows = await db
+        .select()
+        .from(routines)
+        .where(eq(routines.userId, owner))
+      assert.equal(rows.length, mixed ? 1 : 0)
+      if (mixed) {
+        assert.equal(rows[0].title, weekly.title)
+        assert.equal(rows[0].enabled, enabled)
+        assert.equal(!!rows[0].nextRunAt, enabled)
+      }
+    }
+  }
 })
 
 test("weekly questions follow shared calendar dates across late claims, DST and the last run", async () => {
@@ -754,7 +984,11 @@ test("weekly questions follow shared calendar dates across late claims, DST and 
     const preview = await service.previewGift(card.token, null, { secret, now })
     assert.ok(preview.state === "available")
     assert.equal(preview.bots[0].routine?.weeks, 3)
-    assert.doesNotMatch(JSON.stringify(preview), /One\?/)
+    assert.equal(preview.bots[0].routine?.lastDate, "2027-03-21")
+    assert.doesNotMatch(
+      JSON.stringify(preview),
+      /One\?|Two\?|Three\?|Give one example\./
+    )
     assert.ok(
       (
         await service.claimGift(owner, card.token, {

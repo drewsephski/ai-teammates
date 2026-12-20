@@ -42,27 +42,35 @@ export async function assertTeamAccess(userId: string, computer = false) {
 
 // On the free plan only the account's oldest bots work, up to the plan's
 // count, so bots kept from a lapsed Pro plan wait until it's renewed.
-export async function assertBotAccess(userId: string, botId: string) {
+export async function assertBotsAccess(
+  userId: string,
+  botIds: readonly string[]
+) {
   const plan = await getAccountPlan(userId)
-  if (plan.tier === "free") await assertFreeBotAccess(userId, botId)
+  if (plan.tier === "free") await assertFreeBotAccess(userId, botIds)
+}
+
+export function assertBotAccess(userId: string, botId: string) {
+  return assertBotsAccess(userId, [botId])
 }
 
 // The worker needs both checks. Use the same fresh gift and billing decision
 // for the member limit and the allowance, even if a gift changes mid-read.
 export async function getBotUsage(userId: string, botId: string) {
   const usage = await getUsage(userId)
-  if (usage.tier === "free") await assertFreeBotAccess(userId, botId)
+  if (usage.tier === "free") await assertFreeBotAccess(userId, [botId])
   return usage
 }
 
-async function assertFreeBotAccess(userId: string, botId: string) {
+async function assertFreeBotAccess(userId: string, botIds: readonly string[]) {
   const usable = await db
     .select({ id: bots.id })
     .from(bots)
     .where(eq(bots.userId, userId))
     .orderBy(asc(bots.createdAt), asc(bots.id))
     .limit(planLimits.free.bots)
-  if (!usable.some((bot) => bot.id === botId))
+  const allowed = new Set(usable.map((bot) => bot.id))
+  if (!botIds.every((id) => allowed.has(id)))
     throw new Error(FREE_BOT_LIMIT_ERROR)
 }
 
@@ -155,10 +163,11 @@ export async function provisionGroup(
       .from(bots)
       .where(and(eq(bots.userId, userId), inArray(bots.id, botIds)))
     if (owned.length !== botIds.length) throw new Error("Bot not found")
-    await tx
+    const [inserted] = await tx
       .insert(chats)
       .values({ id, userId, kind: "group", name: data.name })
       .onConflictDoNothing()
+      .returning({ id: chats.id })
     const row = await tx.query.chats.findFirst({
       where: and(
         eq(chats.id, id),
@@ -167,6 +176,8 @@ export async function provisionGroup(
       ),
     })
     if (!row) throw new Error("Chat not found")
+    // A retry must preserve the original roster and any later edits.
+    if (!inserted) return row
     await tx
       .insert(chatMembers)
       .values(botIds.map((botId) => ({ chatId: id, botId })))

@@ -220,12 +220,16 @@ test("the gate lets a few emails a turn reach the owner, and only the owner", as
 
 // Each one different: a declined call can't be asked again unchanged
 let held = 0
-async function heldEmail(originMessageId?: string, batchId?: string) {
+async function heldEmail(
+  originMessageId?: string,
+  batchId?: string,
+  chatId = "chat_x"
+) {
   held++
   return lib.requestApproval({
     userId: A,
     botId: "bot_x",
-    chatId: "chat_x",
+    chatId,
     toolkit: "gmail",
     toolSlug: "GMAIL_SEND_EMAIL",
     accountId: "acct_gmail",
@@ -429,6 +433,23 @@ test("decline all confirms every declined request once and returns a stream curs
   assert.deepEqual(calls, [])
 })
 
+test("decision history resolves only approval IDs from the owner and chat", async () => {
+  await db.insert(schema.chats).values({ id: "chat_other", userId: A })
+  const first = await heldEmail("first")
+  const second = await heldEmail("second")
+  const elsewhere = await heldEmail("unrelated", undefined, "chat_other")
+  const ids = [first.id, second.id, first.id, elsewhere.id, "missing"]
+  assert.deepEqual(
+    await lib.approvalOrigins(A, "chat_x", ids),
+    new Map([
+      [first.id, "first"],
+      [second.id, "second"],
+    ])
+  )
+  assert.equal((await lib.approvalOrigins("other", "chat_x", ids)).size, 0)
+  assert.equal((await lib.approvalOrigins(A, "chat_x", [])).size, 0)
+})
+
 test("a routine run blocked on an approval is completed by the turn that resumes it", async () => {
   const scheduledAt = new Date("2026-11-02T14:00:00Z")
   const routine = { id: "3f9a1c" }
@@ -450,8 +471,11 @@ test("a routine run blocked on an approval is completed by the turn that resumes
   const row = await heldEmail(runMessage)
   const other = await heldEmail(runMessage)
   // The wake turn reads where the approval came from
-  assert.equal(await lib.approvalOrigin(A, row.id), runMessage)
-  assert.equal(await lib.approvalOrigin("someone_else", row.id), undefined)
+  assert.equal(await lib.approvalOrigin(A, "chat_x", row.id), runMessage)
+  assert.equal(
+    await lib.approvalOrigin("someone_else", "chat_x", row.id),
+    undefined
+  )
 
   await lib.decideApproval(A, row.id, "deny", undefined, dispatch)
   // An individual confirmation cannot finish a task whose other cards wait.

@@ -212,7 +212,14 @@ const routineRow = async (id: string) => {
 test("an event routine watches the app from creation to deletion", async () => {
   const { triggers, created, enabled, removed } = fakeTriggers()
   const routine = await lib.createRoutine(OWNER, eventInput("ev_1"), {
-    triggers,
+    triggers: {
+      ...triggers,
+      create: (userId, trigger) => {
+        // The single app connection must be released before a provider call.
+        assert.equal(database.pool.idleCount, 1)
+        return triggers.create(userId, trigger)
+      },
+    },
   })
   assert.equal(routine.nextRunAt, null)
   assert.equal(routine.description, "When a new Gmail message arrives")
@@ -281,6 +288,40 @@ test("a routine whose trigger can't be made isn't kept", async () => {
     .from(schema.routines)
     .where(eq(schema.routines.userId, OWNER))
   assert.equal(left.length, 0)
+})
+
+test("a failed trigger frees the last slot and concurrent retries register once", async () => {
+  const userId = "last_event"
+  const botId = "bot_last_event"
+  await db
+    .insert(schema.accountPlans)
+    .values({ userId, tier: "free", checkedAt: new Date() })
+  await db
+    .insert(schema.bots)
+    .values({ id: botId, userId, name: "Relay", job: "Mail" })
+  for (const requestId of ["one", "two"]) {
+    await lib.createRoutine(userId, {
+      ...eventInput(requestId),
+      botId,
+      schedule: { kind: "interval", hours: 4 },
+    })
+  }
+  const request = { ...eventInput("last"), botId }
+  const down = fakeTriggers({ fail: new Error("socket hang up") })
+  await assert.rejects(
+    lib.createRoutine(userId, request, down),
+    /Couldn't start watching gmail/
+  )
+  assert.equal((await lib.listRoutines(userId)).length, 2)
+  const provider = fakeTriggers()
+  const [first, retry] = await Promise.all([
+    lib.createRoutine(userId, request, provider),
+    lib.createRoutine(userId, request, provider),
+  ])
+  assert.equal(first.id, retry.id)
+  assert.equal(provider.created.length, 1)
+  assert.equal((await lib.listRoutines(userId)).length, 3)
+  assert.equal((await routineRow(first.id)).triggerAccountId, "ca_gmail")
 })
 
 test("a delivery runs its routine once, with what the app sent", async () => {

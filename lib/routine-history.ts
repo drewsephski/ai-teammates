@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai"
+import { rootMessageId } from "@/lib/turn-continuation"
 
 // What a routine run's turns send the model. A routine posts into the same
 // chat every time, and replaying the whole chat made each run cost more than
@@ -7,8 +8,11 @@ import type { ModelMessage } from "ai"
 // run itself, from the message that started it, plus the previous run's
 // report for "what changed since last time". Pure; trigger/chat.ts uses it.
 
-// How every run's message starts (routineRunPrompt in lib/routine-policy.ts)
-export const ROUTINE_RUN_PREFIX = "Scheduled routine "
+export function decisionApprovalId(messageId: string) {
+  return /^approval_(.+)_(?:approve|always|deny)$/.exec(
+    rootMessageId(messageId)
+  )?.[1]
+}
 
 const PREVIOUS_REPORT_CHARS = 3000
 
@@ -19,12 +23,48 @@ function text(message: ModelMessage) {
     .join("\n")
 }
 
-export function routineRunHistory(messages: ModelMessage[]) {
-  const start = messages.findLastIndex(
-    (message) =>
-      message.role === "user" && text(message).startsWith(ROUTINE_RUN_PREFIX)
+// One UI user message becomes exactly one model user message. A reply can
+// expand into many assistant/tool messages, so only index on user boundaries.
+// If the lanes diverge, never substitute a different run or the whole chat.
+export function routineRunHistory(
+  messages: ModelMessage[],
+  {
+    userMessageIds,
+    currentId,
+    runId,
+    approvalOrigins,
+  }: {
+    userMessageIds: readonly string[]
+    currentId: string
+    runId: string
+    approvalOrigins: ReadonlyMap<string, string>
+  }
+) {
+  const ids = new Set(userMessageIds)
+  if (
+    userMessageIds.at(-1) !== currentId ||
+    ids.size !== userMessageIds.length ||
+    !ids.has(rootMessageId(currentId))
   )
-  if (start <= 0) return { messages, previousReport: undefined }
+    return null
+  const kept: ModelMessage[] = []
+  let start = -1
+  let user = 0
+  let include = false
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "user") {
+      const id = userMessageIds[user++]
+      if (!id) return null
+      if (id === runId) start = index
+      const approval = decisionApprovalId(id)
+      const origin = approval
+        ? approvalOrigins.get(approval)
+        : rootMessageId(id)
+      include = start >= 0 && origin === runId
+    }
+    if (include) kept.push(message)
+  }
+  if (!include || user !== userMessageIds.length) return null
   // The last thing said before this run: the end of the previous reply
   let previousReport: string | undefined
   for (let index = start - 1; index >= 0; index--) {
@@ -37,7 +77,7 @@ export function routineRunHistory(messages: ModelMessage[]) {
       break
     }
   }
-  return { messages: messages.slice(start), previousReport }
+  return { messages: kept, previousReport }
 }
 
 export function previousReportInstructions(report: string | undefined) {

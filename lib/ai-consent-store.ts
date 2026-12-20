@@ -5,23 +5,22 @@ import {
   AI_CONSENT_METADATA_KEY,
   allowsAnthropic,
   consentVersionOf,
-  createConsentCache,
 } from "@/lib/ai-consent"
 
 // Not @clerk/nextjs: the Trigger.dev chat agent reads this too
 const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY })
 
-const cache = createConsentCache(async (userId) =>
-  consentVersionOf((await clerk.users.getUser(userId)).privateMetadata)
-)
-
-// Whether this account's app-funded calls may go to Anthropic (lib/ai-consent.ts).
-// Fails closed: without the key, a recorded v3 permission or a Clerk answer,
-// the gateway serves the call.
-export async function anthropicAllowed(userId: string) {
+// Each turn or scan checks Clerk once. A cached grant could survive a
+// withdrawal on another server, or a read that finished after the withdrawal.
+export async function anthropicAllowed(
+  userId: string,
+  readUser: (id: string) => Promise<{ privateMetadata: unknown }> = (id) =>
+    clerk.users.getUser(id)
+) {
   if (!process.env.ANTHROPIC_API_KEY?.trim()) return false
   try {
-    return allowsAnthropic(await cache.get(userId))
+    const { privateMetadata } = await readUser(userId)
+    return allowsAnthropic(consentVersionOf(privateMetadata))
   } catch (error) {
     Sentry.logger.warn("AI permission unreadable; using Neon AI Gateway", {
       "error.type": error instanceof Error ? error.name : "UnknownError",
@@ -38,5 +37,4 @@ export async function saveAIConsentVersion(
   await clerk.users.updateUserMetadata(userId, {
     privateMetadata: { [AI_CONSENT_METADATA_KEY]: version },
   })
-  cache.set(userId, version)
 }

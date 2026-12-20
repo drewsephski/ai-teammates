@@ -459,6 +459,98 @@ test("plan limits: the free plan gets three routines, a paid plan fifty", async 
   await lib.createRoutine(BIG, input("bot_big", "big_0"))
 })
 
+async function lastSlot(userId: string, tier: "free" | "paid") {
+  const botId = `bot_${userId}`
+  const chatId = `chat_${userId}`
+  await db
+    .insert(schema.accountPlans)
+    .values({ userId, tier, checkedAt: new Date() })
+  await db
+    .insert(schema.bots)
+    .values({ id: botId, userId, name: "Scout", job: "Research" })
+  await db.insert(schema.chats).values({ id: chatId, userId, kind: "direct" })
+  await db.insert(schema.chatMembers).values({ chatId, botId })
+  // Paused routines count too.
+  await db.insert(schema.routines).values(
+    Array.from({ length: policy.ROUTINE_LIMITS[tier] - 1 }, () => ({
+      userId,
+      botId,
+      chatId,
+      title: "Paused",
+      prompt: "Check inbox",
+      schedule: { kind: "interval" as const, hours: 4 },
+      timezone: "UTC",
+      enabled: false,
+    }))
+  )
+  return (requestId: string) =>
+    lib.createRoutine(userId, input(botId, requestId))
+}
+
+for (const tier of ["free", "paid"] as const) {
+  test(`two creates competing for the last ${tier} slot admit just one`, async () => {
+    const userId = `race_${tier}`
+    const create = await lastSlot(userId, tier)
+    const results = await Promise.allSettled([create("one"), create("two")])
+    const rows = await lib.listRoutines(userId)
+    assert.equal(rows.length, policy.ROUTINE_LIMITS[tier])
+    assert.equal(
+      results.filter((result) => result.status === "fulfilled").length,
+      1
+    )
+    const loser = results.find((result) => result.status === "rejected")
+    assert.equal(
+      loser?.reason.message,
+      tier === "free"
+        ? policy.ROUTINE_LIMIT_ERROR
+        : policy.PAID_ROUTINE_LIMIT_ERROR
+    )
+  })
+}
+
+test("simultaneous retries share the last slot and its original id", async () => {
+  const userId = "race_retry"
+  const create = await lastSlot(userId, "free")
+  const [first, retry] = await Promise.all([create("same"), create("same")])
+  assert.equal(first.id, retry.id)
+  assert.equal((await create("same")).id, first.id)
+  assert.equal(
+    (await lib.listRoutines(userId)).length,
+    policy.ROUTINE_LIMITS.free
+  )
+})
+
+test("a rejected routine leaves no fallback chat", async () => {
+  const userId = "no_chat"
+  const botId = "bot_no_chat"
+  await db
+    .insert(schema.accountPlans)
+    .values({ userId, tier: "free", checkedAt: new Date() })
+  await db
+    .insert(schema.bots)
+    .values({ id: botId, userId, name: "Scout", job: "Research" })
+  await assert.rejects(
+    lib.createRoutine(
+      userId,
+      input(botId, "past", { kind: "once", at: "2020-01-01T09:00" })
+    ),
+    /Pick a time in the future/
+  )
+  await assert.rejects(
+    lib.createRoutine(userId, input(botId, "foreign"), {
+      chatId: "chat_owner",
+    }),
+    /Chat not found/
+  )
+  const chats = () =>
+    db.select().from(schema.chats).where(eq(schema.chats.userId, userId))
+  assert.equal((await chats()).length, 0)
+  const first = await lib.createRoutine(userId, input(botId, "first"))
+  const next = await lib.createRoutine(userId, input(botId, "next"))
+  assert.equal(first.chatId, next.chatId)
+  assert.equal((await chats()).length, 1)
+})
+
 test("the owner's saved timezone is separate from the UTC fallback", async () => {
   assert.equal(await lib.savedTimeZone(OWNER), null)
   assert.equal(await lib.userTimeZone(OWNER), "UTC")

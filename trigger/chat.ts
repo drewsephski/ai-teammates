@@ -83,17 +83,21 @@ import {
   TURN_TIME_LIMIT_MS,
 } from "@/lib/turn-continuation"
 import {
+  createTurnCredit,
+  settleTurnCredit,
+} from "@/lib/turn-credit-settlement"
+import {
   formatBudget,
   formatSpend,
   LOOP_STEP_LIMIT,
   priorTaskSpend,
   repeatedSteps,
   taskBudgetReached,
-  turnCredit,
   turnFailed,
   type TurnUsage,
 } from "@/lib/turn-spend"
 import {
+  decisionApprovalId,
   previousReportInstructions,
   routineRunHistory,
 } from "@/lib/routine-history"
@@ -101,6 +105,7 @@ import { continueTurn } from "@/trigger/continuation"
 import { compactChatHistory } from "@/lib/chat-context-compaction"
 import {
   approvalOrigin,
+  approvalOrigins,
   completeComputerApproval,
   declinedFor,
   readComputerApproval,
@@ -169,7 +174,7 @@ import { createSecretTools } from "@/lib/secret-tools"
 import { hasUserSecret, loadUserSecretEnv } from "@/lib/user-secrets"
 import { isChatGPTSelected } from "@/lib/chatgpt-connection"
 import { chatGPTModelForUser } from "@/lib/chatgpt-model"
-import { canSuggestFollowUps } from "@/lib/chat-follow-ups"
+import { canFundFollowUps, canSuggestFollowUps } from "@/lib/chat-follow-ups"
 import { generateChatFollowUps } from "@/lib/generate-chat-follow-ups"
 import {
   appModelCost,
@@ -235,12 +240,12 @@ const turnModelUsage = chat.local<{
   budget: number | null
   priorSpend: number
   // Given back for this reply, once recorded
-  credited: number
-  creditSettled: boolean
+  credit: ReturnType<typeof createTurnCredit>
   userId?: string
   // The message that started the task this turn works on. An approval's wake
   // carries on the task that asked, so a routine run follows its approvals.
   originMessageId?: string
+  userMessageIds: string[]
   tier?: "free" | "paid"
   // Whose computer lease this turn may hold, so the release never depends on
   // the chat still existing
@@ -287,39 +292,33 @@ async function settleTurnUsage({
   failed: boolean
   write?: (usage: TurnUsage) => unknown
 }) {
-  if (!turnModelUsage.creditSettled) {
-    turnModelUsage.creditSettled = true
-    const credit = turnCredit({
-      spent: turnSpend(),
-      failed,
-      repeated: turnModelUsage.stop === "loop" ? turnModelUsage.repeated : 0,
-      stepSpends: turnModelUsage.stepSpends,
+  const spent = turnSpend()
+  const { usageKey, credit } = turnModelUsage
+  try {
+    await settleTurnCredit(
+      credit,
+      {
+        userId: turnModelUsage.userId,
+        usageKey,
+        spent,
+        failed,
+        repeated: turnModelUsage.stop === "loop" ? turnModelUsage.repeated : 0,
+        stepSpends: turnModelUsage.stepSpends,
+      },
+      recordUsage,
+      write ? "receipt" : "completion"
+    )
+  } catch (error) {
+    Sentry.captureException(error, {
+      extra: { usageKey, credit: credit.entry && -credit.entry.amount },
     })
-    if (credit > 0 && turnModelUsage.userId) {
-      try {
-        await recordUsage([
-          {
-            userId: turnModelUsage.userId,
-            kind: "ai",
-            amount: -credit,
-            idempotencyKey: `${turnModelUsage.usageKey}:credit`,
-          },
-        ])
-        turnModelUsage.credited = credit
-      } catch (error) {
-        Sentry.captureException(error, {
-          extra: { usageKey: turnModelUsage.usageKey, credit },
-        })
-      }
-    }
   }
 
-  const spent = turnSpend()
   if (!write || (spent <= 0 && !turnModelUsage.stop)) return
   try {
     write({
       spent,
-      credited: turnModelUsage.credited,
+      credited: credit.credited,
       chatgpt: turnModelUsage.chatgpt,
       failed,
       ...(turnModelUsage.stop && { stop: turnModelUsage.stop }),
@@ -385,12 +384,12 @@ export const chatAgent = chat
         repeated: 0,
         budget: null,
         priorSpend: 0,
-        credited: 0,
-        creditSettled: false,
+        credit: createTurnCredit(),
         capReached: false,
         spendCapReached: false,
         startedAt: Date.now(),
         messageId: "",
+        userMessageIds: [],
         usageKey: "",
         chatgpt: false,
         anthropic: false,
@@ -420,8 +419,7 @@ export const chatAgent = chat
       turnModelUsage.repeated = 0
       turnModelUsage.budget = null
       turnModelUsage.priorSpend = 0
-      turnModelUsage.credited = 0
-      turnModelUsage.creditSettled = false
+      turnModelUsage.credit = createTurnCredit()
       turnModelUsage.userId = undefined
       turnModelUsage.originMessageId = undefined
       turnModelUsage.tier = undefined
@@ -434,7 +432,9 @@ export const chatAgent = chat
       turnModelUsage.chatgpt = false
       turnModelUsage.anthropic = false
       turnModelUsage.followUps = undefined
-      const latest = uiMessages.findLast((message) => message.role === "user")
+      const users = uiMessages.filter((message) => message.role === "user")
+      turnModelUsage.userMessageIds = users.map((message) => message.id)
+      const latest = users.at(-1)
       if (!latest) throw new Error("No task to delegate")
       turnModelUsage.messageId = latest.id
       turnModelUsage.originMessageId = rootMessageId(latest.id)
@@ -948,13 +948,22 @@ export const chatAgent = chat
           !config ||
           turnModelUsage.waitingForPerson ||
           turnModelUsage.spendCapReached ||
-          // Nobody is watching a routine run to tap a suggestion
-          unattendedOrigin(turnModelUsage.messageId) === "routine" ||
           stopped ||
           error ||
           finishReason !== "stop" ||
           config.signal.aborted ||
-          !canSuggestFollowUps(responseMessage)
+          !canSuggestFollowUps(responseMessage) ||
+          !canFundFollowUps({
+            budget: turnModelUsage.budget,
+            priorSpend: turnModelUsage.priorSpend,
+            currentSpend: turnSpend(),
+            stopped: Boolean(turnModelUsage.stop),
+            // An approval can resume an unattended routine.
+            routine:
+              unattendedOrigin(
+                turnModelUsage.originMessageId ?? turnModelUsage.messageId
+              ) === "routine",
+          })
         )
           return
 
@@ -1108,8 +1117,8 @@ export const chatAgent = chat
           },
         ])
       }
-      // A turn that threw skipped onBeforeTurnComplete: give back what it
-      // spent here. Its reply can't show the credit, the ledger has it.
+      // Recover a missed or unacknowledged credit. A late refund affects
+      // the ledger and routine spend, never a receipt already emitted.
       if (row)
         await settleTurnUsage({ failed }).catch((creditError: unknown) =>
           Sentry.captureException(creditError, { extra: { chatId, turn } })
@@ -1120,7 +1129,7 @@ export const chatAgent = chat
           row.userId,
           turnModelUsage.originMessageId,
           `ai:${runId}:${turn}`,
-          turnSpend() - turnModelUsage.credited
+          turnSpend() - turnModelUsage.credit.credited
         ).catch((spendError: unknown) =>
           Sentry.captureException(spendError, { extra: { chatId, turn } })
         )
@@ -1252,7 +1261,7 @@ export const chatAgent = chat
         }),
         "usage.guard_cost": turnModelUsage.guardCost,
         "usage.follow_up_cost": turnModelUsage.followUpCost,
-        "usage.credited": turnModelUsage.credited,
+        "usage.credited": turnModelUsage.credit.credited,
       })
 
       // The run sleeps between turns, and may be frozen as soon as this returns
@@ -1352,18 +1361,36 @@ export const chatAgent = chat
       turnModelUsage.declined = declinedId
         ? await declinedFor(row.userId, declinedId)
         : []
-      const decidedId = /^approval_(.+)_(?:approve|always|deny)$/.exec(
-        rootMessageId(turnModelUsage.messageId)
-      )?.[1]
+      const decidedId = decisionApprovalId(turnModelUsage.messageId)
       if (decidedId)
         turnModelUsage.originMessageId =
-          (await approvalOrigin(row.userId, decidedId)) ??
+          (await approvalOrigin(row.userId, chatId, decidedId)) ??
           turnModelUsage.originMessageId
-      // A routine's turns see only their own run, so each run costs about
-      // the same however long the chat gets (lib/routine-history.ts)
-      const routineRun = parseRoutineRunIdentity(turnModelUsage.originMessageId)
-        ? routineRunHistory(messages)
-        : undefined
+
+      // A later routine can start before the owner answers an earlier one.
+      const routine = parseRoutineRunIdentity(turnModelUsage.originMessageId)
+      let routineRun
+      if (routine) {
+        const { userMessageIds, messageId } = turnModelUsage
+        const start = userMessageIds.indexOf(routine.runId)
+        const intervening = start < 0 ? [] : userMessageIds.slice(start + 1, -1)
+        const earlier = intervening.flatMap((id) => {
+          const approval = decisionApprovalId(id)
+          return approval && approval !== decidedId ? [approval] : []
+        })
+        const origins = await approvalOrigins(row.userId, chatId, earlier)
+        if (decidedId) origins.set(decidedId, routine.runId)
+        routineRun = routineRunHistory(messages, {
+          userMessageIds,
+          currentId: messageId,
+          runId: routine.runId,
+          approvalOrigins: origins,
+        })
+        if (!routineRun)
+          throw new Error(
+            "Couldn’t load this routine’s history. Please try again."
+          )
+      }
       const routineContext = previousReportInstructions(
         routineRun?.previousReport
       )
@@ -1816,8 +1843,8 @@ async function reportUnattendedTurn(turn: {
     const body =
       turnModelUsage.stop === "budget" && turnModelUsage.budget
         ? `It used its ${formatBudget(turnModelUsage.budget)} limit for this task. Open the chat to keep going.`
-        : turnModelUsage.credited > 0
-          ? `It kept taking the same step, so Krafty stopped it and gave back ${formatSpend(turnModelUsage.credited)}.`
+        : turnModelUsage.credit.credited > 0
+          ? `It kept taking the same step, so Krafty stopped it and gave back ${formatSpend(turnModelUsage.credit.credited)}.`
           : "It kept taking the same step, so Krafty stopped it."
     await recordActivity(
       {

@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import {
   giftScheduleSchema,
+  resolveOnceInstant,
   routinePrompt,
   routineTitle,
   timeZoneSchema,
@@ -40,6 +41,17 @@ export const giftRoutineChoiceSchema = z.object({
   enabled: z.boolean(),
 })
 export type GiftRoutineChoice = z.infer<typeof giftRoutineChoiceSchema>
+
+// The recipient gets the final local date, never the questions themselves.
+export function giftRoutineAvailability(
+  { lastDate, time }: { lastDate?: string; time: string },
+  timezone: string,
+  now: Date
+) {
+  if (!lastDate) return { upcoming: true, lastRun: null }
+  const lastRun = resolveOnceInstant(`${lastDate}T${time}`, timezone)
+  return { upcoming: !!lastRun && lastRun > now, lastRun }
+}
 
 // A bot made in the claimer's account, resolved when the gift is made so a
 // later change to the starting roles can't change what the card promised

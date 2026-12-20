@@ -56,13 +56,14 @@ import { SANDBOX_BUSY_ERROR } from "@/lib/sandbox-policy"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
 import { sidebarOrderSchema } from "@/lib/sidebar-order"
 import { getUsage } from "@/lib/usage"
-import { assertBotAccess, provisionGroup } from "@/lib/teammates"
+import { assertBotsAccess, provisionGroup } from "@/lib/teammates"
 import type { chatAgent } from "@/trigger/chat"
 import { startingBriefForBot } from "@/lib/bot-templates"
 import { startBotSetupSession } from "@/lib/bot-setup-session"
 import { teamOperationId } from "@/lib/team-policy"
 import { hasBotAccess, type Caller } from "@/services/caller"
 import { eraseDeletedChat } from "@/services/chat-erasure"
+import { giftRoutineBrief } from "@/services/gifts"
 
 const startSession = chat.createStartSessionAction<typeof chatAgent>("chat")
 const loadStoredTranscript = chat.createLoadTranscriptAction(
@@ -164,19 +165,23 @@ export async function startChatSession(
   caller: Caller,
   params: ChatStartSessionParams<typeof chatAgent>,
   // Read only for the setup greeting, so most starts skip the user lookup
-  firstName?: () => Promise<string | null | undefined>
+  firstName?: () => Promise<string | null | undefined>,
+  { greet = startBotSetupSession }: { greet?: typeof startBotSetupSession } = {}
 ) {
   await assertBots(caller)
   const owned = await ownedChat(caller.userId, params.chatId)
-  for (const bot of owned.bots) await assertBotAccess(owned.userId, bot.id)
+  await assertBotsAccess(
+    owned.userId,
+    owned.bots.map((bot) => bot.id)
+  )
   if (
     owned.kind === "direct" &&
     (!owned.bots[0].setupComplete || !owned.lastMessagePreview)
   ) {
     // Only Run it now provisions this direct chat. Its first message is the
     // reviewed task, so the normal proposal must never race it on preload.
-    if (owned.id.startsWith("chat_quick_") && owned.bots[0].setupComplete) {
-      const bot = owned.bots[0]
+    const bot = owned.bots[0]
+    if (owned.id.startsWith("chat_quick_") && bot.setupComplete) {
       const sent = await postChatMessage(owned.id, firstSetupTask(bot), {
         botId: bot.id,
         once: true,
@@ -185,11 +190,14 @@ export async function startChatSession(
       Sentry.logger?.info("first_run_started", { "bot.id": bot.id })
       return { publicAccessToken: sent.publicAccessToken }
     }
-    const session = await startBotSetupSession(
+    const giftBrief = bot.setupComplete
+      ? await giftRoutineBrief(owned.userId, bot.id, owned.id)
+      : undefined
+    const session = await greet(
       owned.id,
-      owned.bots[0],
-      owned.bots[0].setupComplete ? undefined : await firstName?.(),
-      startingBriefForBot(owned.bots[0])
+      bot,
+      bot.setupComplete ? undefined : await firstName?.(),
+      giftBrief ?? startingBriefForBot(bot)
     )
     return { publicAccessToken: session.publicAccessToken }
   }
@@ -209,7 +217,10 @@ export async function mintChatAccessToken(caller: Caller, chatId: string) {
   // Sending needs a token, so a session started on a paid plan ends with it
   await assertBots(caller)
   const owned = await ownedChat(caller.userId, chatId)
-  for (const bot of owned.bots) await assertBotAccess(owned.userId, bot.id)
+  await assertBotsAccess(
+    owned.userId,
+    owned.bots.map((bot) => bot.id)
+  )
 
   return auth.createPublicToken({
     scopes: { read: { sessions: chatId }, write: { sessions: chatId } },
@@ -489,7 +500,7 @@ export async function createGroupChat(
       : `chat_${teamOperationId(userId, "group-chat", requestId)}`
   )
 
-  Sentry.logger.info("Group chat created", {
+  Sentry.logger?.info("Group chat created", {
     "user.id": userId,
     "chat.id": chat.id,
     "chat.bot_count": values.botIds.length,
@@ -547,7 +558,7 @@ export async function updateGroupChat(
     return chat
   })
 
-  Sentry.logger.info("Group chat updated", {
+  Sentry.logger?.info("Group chat updated", {
     "user.id": userId,
     "chat.id": chat.id,
     "chat.bot_count": botIds.length,

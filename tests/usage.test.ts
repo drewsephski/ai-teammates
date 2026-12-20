@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
 import { after, before, mock, test } from "node:test"
+import { eq } from "drizzle-orm"
 
+import {
+  createTurnCredit,
+  settleTurnCredit,
+} from "../lib/turn-credit-settlement"
 import { startTestDatabase } from "./helpers/test-db"
 
 let database: Awaited<ReturnType<typeof startTestDatabase>>
@@ -160,6 +165,54 @@ test("a credit gives back the AI allowance a turn spent, once", async () => {
   assert.equal(after.remaining.ai, 5_000_000)
 })
 
+test("a lost credit acknowledgement recovers without a second ledger credit", async () => {
+  const userId = "credit-recovery"
+  const usageKey = "ai:recovery:1"
+  await plan(userId, "free")
+  await usage.holdUsage(userId, usageKey, 40_000)
+  const state = createTurnCredit()
+  const turn = {
+    userId,
+    usageKey,
+    spent: 55_000,
+    failed: true,
+    repeated: 0,
+    stepSpends: [55_000],
+  }
+  await assert.rejects(
+    settleTurnCredit(
+      state,
+      turn,
+      async (entries) => {
+        await usage.recordUsage(entries)
+        throw new Error("lost acknowledgement")
+      },
+      "receipt"
+    ),
+    /lost acknowledgement/
+  )
+  assert.equal(state.credited, 0)
+  await usage.recordUsage([
+    { userId, kind: "ai", amount: 15_000, idempotencyKey: `${usageKey}:web:1` },
+    { userId, kind: "ai", amount: 40_000, idempotencyKey: usageKey },
+  ])
+  await settleTurnCredit(state, turn, usage.recordUsage, "completion")
+  assert.equal(state.credited, 55_000)
+  const rows = await db.select().from(schema.usageEntries)
+  const charges = rows.filter((row) => row.userId === userId)
+  assert.deepEqual(
+    charges.map((row) => row.amount).sort((a, b) => a - b),
+    [-55_000, 15_000, 40_000]
+  )
+  assert.equal(
+    charges.find((row) => row.amount < 0)?.idempotencyKey,
+    `${usageKey}:credit`
+  )
+  const after = await usage.getUsage(userId)
+  assert.equal(after.used.ai, 0)
+  assert.equal(after.remaining.ai, 5_000_000)
+})
+
 test("settling and retrying a batch counts each charge or live hold once", async () => {
   const userId = "settlement"
   await plan(userId, "free")
@@ -212,4 +265,92 @@ test("a turn enforces the free bot limit on the plan used for its allowance", as
   await assert.rejects(getBotUsage(userId, "missing"), {
     message: FREE_BOT_LIMIT_ERROR,
   })
+})
+
+test("group access checks the plan and oldest bots once per request", async (t) => {
+  const { assertBotsAccess } = await import("../lib/teammates")
+  const { FREE_BOT_LIMIT_ERROR } = await import("../lib/billing-policy")
+
+  async function roster(userId: string, tier: "free" | "paid") {
+    await plan(userId, tier)
+    const ids = Array.from({ length: 8 }, (_, i) => `${userId}-${i}`)
+    await db.insert(schema.bots).values(
+      ids.toReversed().map((id) => ({
+        id,
+        userId,
+        name: id,
+        job: "test",
+        createdAt: new Date(0),
+      }))
+    )
+    return ids
+  }
+
+  const paid = await roster("group-paid", "paid")
+  const free = await roster("group-free", "free")
+  const gifted = await roster("group-gift", "free")
+  const tomorrow = new Date(Date.now() + day)
+  await db.insert(schema.gifts).values({
+    id: "group-access",
+    createdBy: "admin",
+    recipientName: "Recipient",
+    senderName: "Sender",
+    message: "Gift",
+    months: 1,
+    aiAllowance: 10_000_000,
+    sandboxAllowance: 1200,
+    expiresAt: tomorrow,
+    claimedBy: "group-gift",
+    claimedAt: new Date(Date.now() - day),
+    endsAt: tomorrow,
+  })
+
+  async function reads(userId: string, ids: string[]) {
+    const query = t.mock.method(database.pool, "query")
+    try {
+      await assertBotsAccess(userId, ids)
+      const statements = query.mock.calls.map(({ arguments: [config] }) =>
+        sqlText(config)
+      )
+      return {
+        gifts: statements.filter((sql) => sql.includes('from "gifts"')).length,
+        oldest: statements.filter((sql) => sql.includes('from "bots"')).length,
+      }
+    } finally {
+      query.mock.restore()
+    }
+  }
+
+  function sqlText(config: string | { text: string }) {
+    return typeof config === "string" ? config : config.text
+  }
+
+  assert.deepEqual(await reads("group-paid", paid), { gifts: 0, oldest: 0 })
+  assert.deepEqual(await reads("group-gift", gifted.slice(0, 1)), {
+    gifts: 1,
+    oldest: 0,
+  })
+  assert.deepEqual(await reads("group-gift", gifted), { gifts: 1, oldest: 0 })
+  for (const n of [2, 3]) {
+    assert.deepEqual(await reads("group-free", free.slice(0, n)), {
+      gifts: 1,
+      oldest: 1,
+    })
+  }
+
+  const denied = { message: FREE_BOT_LIMIT_ERROR }
+  await assert.rejects(assertBotsAccess("group-free", free.slice(0, 4)), denied)
+  await assert.rejects(
+    assertBotsAccess("group-free", [free[0], "missing"]),
+    denied
+  )
+
+  await db
+    .update(schema.gifts)
+    .set({ revokedAt: new Date() })
+    .where(eq(schema.gifts.id, "group-access"))
+  await assert.rejects(
+    assertBotsAccess("group-gift", gifted.slice(0, 4)),
+    denied
+  )
 })

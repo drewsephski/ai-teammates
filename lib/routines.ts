@@ -140,13 +140,14 @@ export async function userTimeZone(userId: string) {
 // The chat a routine reports to: the one asked for, if the bot is in it, or
 // the bot's latest direct chat, or a new one.
 async function routineChat(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   userId: string,
   botId: string,
   operationId: string,
   chatId?: string
 ) {
   if (chatId) {
-    const [member] = await db
+    const [member] = await tx
       .select({ chatId: chatMembers.chatId })
       .from(chatMembers)
       .innerJoin(chats, eq(chats.id, chatMembers.chatId))
@@ -160,7 +161,7 @@ async function routineChat(
     if (!member) throw new Error("Chat not found")
     return chatId
   }
-  const [latest] = await db
+  const [latest] = await tx
     .select({ id: chats.id })
     .from(chats)
     .innerJoin(chatMembers, eq(chatMembers.chatId, chats.id))
@@ -175,16 +176,14 @@ async function routineChat(
     .limit(1)
   if (latest) return latest.id
   const id = `chat_${operationId}`
-  await db.transaction(async (tx) => {
-    await tx
-      .insert(chats)
-      .values({ id, userId, kind: "direct" })
-      .onConflictDoNothing()
-    await tx
-      .insert(chatMembers)
-      .values({ chatId: id, botId })
-      .onConflictDoNothing()
-  })
+  await tx
+    .insert(chats)
+    .values({ id, userId, kind: "direct" })
+    .onConflictDoNothing()
+  await tx
+    .insert(chatMembers)
+    .values({ chatId: id, botId })
+    .onConflictDoNothing()
   return id
 }
 
@@ -196,48 +195,75 @@ export async function createRoutine(
 ) {
   const values = routineInsertSchema.parse(input)
   const id = teamOperationId(userId, "routine", values.requestId)
-  const [existing] = await db
-    .select()
-    .from(routines)
-    .where(and(eq(routines.id, id), eq(routines.userId, userId)))
+  const findRoutine = (reader: Pick<typeof db, "select">) =>
+    reader
+      .select()
+      .from(routines)
+      .where(and(eq(routines.id, id), eq(routines.userId, userId)))
+  async function requireBot(reader: Pick<typeof db, "select">) {
+    const [bot] = await reader
+      .select({ id: bots.id })
+      .from(bots)
+      .where(and(eq(bots.id, values.botId), eq(bots.userId, userId)))
+    if (!bot) throw new Error("Bot not found")
+  }
+
+  const [existing] = await findRoutine(db)
   if (existing) return publicRoutine(existing)
-
-  const [bot] = await db
-    .select({ id: bots.id })
-    .from(bots)
-    .where(and(eq(bots.id, values.botId), eq(bots.userId, userId)))
-  if (!bot) throw new Error("Bot not found")
-  await assertBotAccess(userId, bot.id)
+  await requireBot(db)
+  await assertBotAccess(userId, values.botId)
   const plan = await getAccountPlan(userId)
-  const [{ total }] = await db
-    .select({ total: count() })
-    .from(routines)
-    .where(eq(routines.userId, userId))
-  assertRoutineCapacity(plan.tier, total)
 
-  const chatId = await routineChat(userId, bot.id, id, options.chatId)
-  // A one-off given as a wall-clock time is stored as the instant it means
-  const schedule = normalizeSchedule(values.schedule, values.timezone)
-  const event = schedule.kind === "event" ? schedule : undefined
-  const next = nextRunAt(schedule, values.timezone, new Date())
-  if (!next && !event) throw new Error("Pick a time in the future.")
-  const [row] = await db
-    .insert(routines)
-    .values({
-      id,
+  const { row, created } = await db.transaction(async (tx) => {
+    // Share the gift claim lock. Read again after waiting so retries at
+    // capacity return the winning row without consuming another slot.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`team:${userId}`}, 0))`
+    )
+    const [retry] = await findRoutine(tx)
+    if (retry) return { row: retry, created: false }
+    await requireBot(tx)
+    const [{ total }] = await tx
+      .select({ total: count() })
+      .from(routines)
+      .where(eq(routines.userId, userId))
+    assertRoutineCapacity(plan.tier, total)
+
+    // A one-off given as a wall-clock time is stored as the instant it means
+    const schedule = normalizeSchedule(values.schedule, values.timezone)
+    const next = nextRunAt(schedule, values.timezone, new Date())
+    if (!next && schedule.kind !== "event")
+      throw new Error("Pick a time in the future.")
+    const chatId = await routineChat(
+      tx,
       userId,
-      botId: bot.id,
-      chatId,
-      title: values.title,
-      prompt: values.prompt,
-      schedule,
-      timezone: values.timezone,
-      nextRunAt: next,
-    })
-    .onConflictDoNothing()
-    .returning()
-  if (row && event) return publicRoutine(await watchEvent(row, event, options))
-  return publicRoutine(row ?? (await ownedRoutine(userId, id)))
+      values.botId,
+      id,
+      options.chatId
+    )
+    const [inserted] = await tx
+      .insert(routines)
+      .values({
+        id,
+        userId,
+        botId: values.botId,
+        chatId,
+        title: values.title,
+        prompt: values.prompt,
+        schedule,
+        timezone: values.timezone,
+        nextRunAt: next,
+      })
+      .onConflictDoNothing()
+      .returning()
+    if (inserted) return { row: inserted, created: true }
+    const [winner] = await findRoutine(tx)
+    if (!winner) throw new Error("Routine not found")
+    return { row: winner, created: false }
+  })
+  if (created && row.schedule.kind === "event")
+    return publicRoutine(await watchEvent(row, row.schedule, options))
+  return publicRoutine(row)
 }
 
 // Starts the Composio trigger for a new event routine. Without it the

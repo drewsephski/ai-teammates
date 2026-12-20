@@ -69,13 +69,36 @@ npm run db:push
 
 **2. Deploy the tasks to Trigger.dev**
 
-Add your project's ref to `.env.local` as `TRIGGER_PROJECT_REF`, then:
+Railway deploys the web app. Use the project's **production** `TRIGGER_SECRET_KEY` on Railway and production Clerk keys. Never copy local Clerk or Trigger.dev credentials into production.
+
+The worker deploys separately. Before deploying it, set these variables in your Trigger.dev project's production environment. Keep this checklist in sync with the [README](README.md#-deployment).
+
+<!-- worker-env -->
+
+**Required for the worker**
+
+- `DATABASE_URL` for pooled queries and `DATABASE_URL_UNPOOLED` for direct session locks. Both must point to the same Neon database as Railway.
+- `CLERK_SECRET_KEY` from the production Clerk instance for account and plan checks.
+- `E2B_API_KEY` for cloud computers.
+- `NEON_AI_GATEWAY_BASE_URL` and `NEON_AI_GATEWAY_TOKEN` for models and embeddings.
+
+**Required for the features you enable**
+
+- `TAVILY_API_KEY` enables web tools. Add `FIRECRAWL_API_KEY` for page reads and `CONTEXT_DEV_API_KEY` for context.dev readers.
+- `COMPOSIO_API_KEY` enables connected apps.
+- `ANTHROPIC_API_KEY` enables Anthropic routing for accounts that have granted permission.
+- `EXPO_ACCESS_TOKEN` authenticates push notifications when Expo push security is enabled.
+- `NEXT_PUBLIC_SENTRY_DSN` enables worker diagnostics.
+- `CHATGPT_TOKEN_ENCRYPTION_KEY` must match Railway for saved secrets, even when ChatGPT plan usage is disabled.
+- For ChatGPT sign-in, follow [client provisioning](docs/chatgpt-auth.md) to set `CHATGPT_CLIENT_ID` and `CHATGPT_REDIRECT_URI`. Add `CHATGPT_CLIENT_SECRET` for a confidential client. Keep `CHATGPT_PLAN_USAGE_ENABLED` disabled until OpenAI approves and enables plan usage for this client.
+
+<!-- worker-env -->
+
+Set `TRIGGER_PROJECT_REF` in the deployment environment and use your own Trigger.dev CLI profile. Replace `ai-teammates` in Krafty's example with your profile name.
 
 ```bash
-pnpm dlx trigger.dev@4.7.4 deploy --env prod --env-file .env.local
+npx trigger.dev@4.7.4 deploy --profile ai-teammates
 ```
-
-In Trigger.dev, add these to the project's production environment: `DATABASE_URL`, `CLERK_SECRET_KEY`, `E2B_API_KEY`, `NEON_AI_GATEWAY_BASE_URL` and `NEON_AI_GATEWAY_TOKEN`. Add `ANTHROPIC_API_KEY` if you set it on Railway, and `NEXT_PUBLIC_SENTRY_DSN` if you use Sentry.
 
 **3. Set up billing in Clerk**
 

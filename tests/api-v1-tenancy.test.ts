@@ -154,6 +154,34 @@ test("B can't open, stream or check A's chat sessions", async () => {
   await rejects(chats.loadTranscript(B, "group_a"), /Chat not found/)
 })
 
+test("a gift routine brief belongs to one owner, bot and direct chat", async () => {
+  const { giftRoutineBrief } = await import("../services/gifts")
+  const { teamOperationId } = await import("../lib/team-policy")
+  const id = teamOperationId(A, "gift-routine", "a1")
+  await db.insert(schema.routines).values({
+    id,
+    userId: A,
+    botId: "bot_a1",
+    chatId: "chat_a1",
+    title: "Private reading",
+    prompt: "Read",
+    schedule: { kind: "daily", days: [6], time: "09:00" },
+    timezone: "UTC",
+  })
+  const read = () => giftRoutineBrief(A, "bot_a1", "chat_a1")
+  assert.equal((await read())?.title, "Private reading")
+  assert.equal(await giftRoutineBrief(B, "bot_a1", "chat_a1"), undefined)
+  assert.equal(await giftRoutineBrief(A, "bot_a2", "chat_a1"), undefined)
+  assert.equal(await giftRoutineBrief(A, "bot_a1", "group_a"), undefined)
+  // The derived ID alone must never authorize a moved routine.
+  await db
+    .update(schema.routines)
+    .set({ chatId: "group_a" })
+    .where(eq(schema.routines.id, id))
+  assert.equal(await read(), undefined)
+  await db.delete(schema.routines).where(eq(schema.routines.id, id))
+})
+
 test("B can't start, pause or reset A's computer", async () => {
   await rejects(chats.getDesktopUrl(caller(B), "chat_a1"), /Chat not found/)
   await rejects(chats.pauseDesktop(B, "chat_a1"), /Chat not found/)
@@ -392,6 +420,119 @@ test("B can't rename, re-staff or delete A's group chat", async () => {
   assert.equal(
     (await chats.findChat(B, "group_b"))?.bots.some((bot) => bot.userId === A),
     false
+  )
+})
+
+async function paidTeam(userId: string, size: number) {
+  const now = new Date()
+  await db.insert(schema.accountPlans).values({
+    userId,
+    tier: "paid",
+    periodStart: new Date(now.getTime() - 86_400_000),
+    periodEnd: new Date(now.getTime() + 30 * 86_400_000),
+    checkedAt: now,
+  })
+  const botIds = Array.from({ length: size }, (_, i) => `${userId}_bot_${i}`)
+  await db
+    .insert(schema.bots)
+    .values(botIds.map((id) => ({ id, userId, name: id, job: "Writer" })))
+  return botIds
+}
+
+function groupMembers(chatId: string) {
+  return db
+    .select()
+    .from(schema.chatMembers)
+    .where(eq(schema.chatMembers.chatId, chatId))
+    .orderBy(schema.chatMembers.botId)
+}
+
+test("a group create retry keeps the first name and eight members", async () => {
+  const owner = "group_retry"
+  const ids = await paidTeam(owner, 9)
+  const original = { name: "First", botIds: ids.slice(0, 8) }
+  const changed = { name: "Second", botIds: ids.slice(1) }
+  const first = await chats.createGroupChat(owner, original, "request")
+  const group = await chats.findChat(owner, first.id)
+  assert.ok(group)
+  assert.equal(group.name, original.name)
+  assert.deepEqual(
+    group.bots.map((bot) => bot.id),
+    original.botIds
+  )
+  const members = await groupMembers(first.id)
+  assert.equal(members.length, 8)
+
+  for (const input of [original, changed]) {
+    const replay = await chats.createGroupChat(owner, input, "request")
+    assert.equal(replay.id, first.id)
+    assert.equal(replay.name, original.name)
+    const current = await chats.findChat(owner, replay.id)
+    assert.ok(current)
+    assert.equal(current.name, original.name)
+    assert.deepEqual(
+      current.bots.map((bot) => bot.id),
+      original.botIds
+    )
+    assert.deepEqual(await groupMembers(first.id), members)
+  }
+})
+
+test("replaying a group create after an edit preserves membership and join times", async () => {
+  const owner = "group_edit"
+  const original = { name: "Original", botIds: await paidTeam(owner, 3) }
+  const edited = { name: "Edited", botIds: original.botIds.slice(1) }
+  const first = await chats.createGroupChat(owner, original, "request")
+  const retained = (await groupMembers(first.id)).slice(1)
+  await chats.updateGroupChat(owner, first.id, edited)
+
+  const replay = await chats.createGroupChat(owner, original, "request")
+  assert.equal(replay.id, first.id)
+  assert.equal(replay.name, edited.name)
+  assert.deepEqual(await groupMembers(first.id), retained)
+})
+
+test("group create retries validate ownership and scope the request ID to the owner", async () => {
+  const owner = "group_owner"
+  const other = "group_other"
+  const original = { name: "Original", botIds: await paidTeam(owner, 2) }
+  const separate = { name: "Other", botIds: await paidTeam(other, 2) }
+  const first = await chats.createGroupChat(owner, original, "request")
+  await rejects(
+    chats.createGroupChat(owner, separate, "request"),
+    /Bot not found/
+  )
+  const second = await chats.createGroupChat(other, separate, "request")
+  const third = await chats.createGroupChat(owner, original, "another")
+  assert.notEqual(second.id, first.id)
+  assert.notEqual(third.id, first.id)
+  assert.equal(await chats.findChat(other, first.id), null)
+  assert.equal(await chats.findChat(owner, second.id), null)
+  assert.deepEqual(
+    (await groupMembers(first.id)).map((member) => member.botId),
+    original.botIds
+  )
+})
+
+test("concurrent group creates with one request ID keep one complete roster", async () => {
+  const owner = "group_race"
+  const ids = await paidTeam(owner, 9)
+  const inputs = [
+    { name: "First", botIds: ids.slice(0, 8) },
+    { name: "Second", botIds: ids.slice(1) },
+  ]
+  const [first, second] = await Promise.all(
+    inputs.map((input) => chats.createGroupChat(owner, input, "request"))
+  )
+  assert.equal(first.id, second.id)
+  assert.equal(first.name, second.name)
+  const winner = inputs.find((input) => input.name === first.name)
+  assert.ok(winner)
+  const members = await groupMembers(first.id)
+  assert.equal(members.length, 8)
+  assert.deepEqual(
+    members.map((member) => member.botId),
+    winner.botIds
   )
 })
 
