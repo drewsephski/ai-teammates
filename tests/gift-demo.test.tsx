@@ -165,6 +165,10 @@ test("unwrapping a real gift offers sign-in before downloads and returns to the 
   assert.equal(view.queryByRole("link"), null)
   fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
   assert.ok(view.getByText(props.preview.message))
+  // The sample task leads the letter, before any disclosure is opened.
+  const samples = view.getByRole("region", { name: "Try Ari before you claim" })
+  assert.equal(samples.closest("details"), null)
+  assert.ok(view.getByText(/Find the original study/))
   const pro = view.getByText("6 months of Krafty Pro").closest("details")!
   assert.equal(pro.open, false)
   assert.ok(view.getByText(/Starts when you claim/))
@@ -175,8 +179,6 @@ test("unwrapping a real gift offers sign-in before downloads and returns to the 
   assert.equal(bots.open, false)
   fireEvent.click(bots.querySelector("summary")!)
   assert.equal(bots.open, true)
-  assert.ok(view.getByRole("region", { name: "Try a sample task" }))
-  assert.ok(view.getByText(/Find the original study/))
   assert.ok(view.getByText("Researcher"))
   assert.ok(view.getByText(/r••••@example.com/))
   assert.equal(view.queryByRole("button", { name: /claim/i }), null)

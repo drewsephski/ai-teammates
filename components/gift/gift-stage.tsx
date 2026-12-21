@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Gift } from "lucide-react"
 
 import { BotMark } from "@/components/landing/bot/bot-mark"
@@ -25,6 +25,13 @@ export function GiftStage({
   const [stage, setStage] = useState<"wrapped" | "open" | "replay">("wrapped")
   const open = opened || stage === "open"
 
+  function unwrap() {
+    // A soft double tap where the device supports it. iPhone has no vibration API.
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      navigator.vibrate?.([14, 70, 22])
+    setStage("open")
+  }
+
   // A return from authentication or an existing claim skips the animation.
   return (
     <main
@@ -33,6 +40,7 @@ export function GiftStage({
       data-open={open}
       data-opening={open && !opened}
     >
+      <Motes />
       <div className={styles.brand}>
         <BotMark shape="blob" color="#fff3df" compact active={false} />
         Krafty {demo && <span>Gift demo</span>}
@@ -48,9 +56,10 @@ export function GiftStage({
               type="button"
               className={styles.unwrap}
               ref={stage === "replay" ? focusHeading : undefined}
-              onClick={() => setStage("open")}
+              onClick={unwrap}
             >
               <span className={styles.box} aria-hidden="true">
+                <span className={styles.bloom} />
                 <span className={styles.parcel} />
                 <span className={styles.back} />
                 <span className={styles.light} />
@@ -81,6 +90,34 @@ export function GiftStage({
   )
 }
 
+// Warm glints drift up behind the stage. Fixed positions keep server and
+// client renders identical; reduced motion hides them.
+const motes = Array.from({ length: 14 }, (_, index) => ({
+  left: `${(index * 61.8 + 7) % 100}%`,
+  size: 2 + ((index * 5) % 4),
+  duration: 11 + ((index * 7) % 9),
+  delay: -((index * 3.7) % 18),
+}))
+
+function Motes() {
+  return (
+    <div className={styles.motes} aria-hidden="true">
+      {motes.map((mote, index) => (
+        <i
+          key={index}
+          style={{
+            left: mote.left,
+            width: mote.size,
+            height: mote.size,
+            animationDuration: `${mote.duration}s`,
+            animationDelay: `${mote.delay}s`,
+          }}
+        />
+      ))}
+    </div>
+  )
+}
+
 type Crew = { avatar: string }[]
 
 export function Characters({ bots }: { bots: Crew }) {
@@ -88,14 +125,34 @@ export function Characters({ bots }: { bots: Crew }) {
   const marks = bots.length
     ? bots.slice(0, 3).map((bot) => parseBotAvatar(bot.avatar))
     : [null]
+  const [poked, setPoked] = useState<number | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  // A tap on a face is a small surprise, not a control: the faces stay out of
+  // the accessibility tree and the tab order.
+  function poke(index: number) {
+    clearTimeout(timer.current)
+    setPoked(index)
+    timer.current = setTimeout(() => setPoked(null), 1200)
+  }
   return (
     <div className={styles.crew} aria-hidden="true">
       {marks.map((mark, index) => (
-        <div key={index}>
+        <div
+          key={index}
+          data-poked={poked === index || undefined}
+          onPointerDown={() => poke(index)}
+        >
           <BotMark
             shape={mark?.shape ?? "blob"}
             color={mark?.color ?? "#fafafa"}
-            state="celebrate"
+            state={
+              poked === null
+                ? "celebrate"
+                : poked === index
+                  ? "playful"
+                  : "happy"
+            }
             dimensional
           />
         </div>

@@ -79,12 +79,22 @@
   text-transform: uppercase;
 }
 .inside {
-  margin-block: 12px 16px;
+  margin-block: 28px 18px;
   text-align: left;
   line-height: 1.4;
 }
+.inside > h2 {
+  padding-bottom: 4px;
+}
 .inside details {
   border-bottom: 1px solid #fff5e82b;
+}
+.inside details > div {
+  padding-bottom: 16px;
+}
+.inside ul {
+  display: grid;
+  gap: 2px;
 }
 .inside summary,
 .inside li,
@@ -99,19 +109,31 @@
   padding-block: 12px;
   cursor: pointer;
   list-style: none;
+  border-radius: 10px;
+  -webkit-tap-highlight-color: transparent;
+}
+.inside summary:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.inside summary > svg:last-child {
+  color: var(--muted);
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .inside summary:hover > svg:last-child {
+    color: var(--gift-ink);
+  }
 }
 .inside summary::-webkit-details-marker {
   display: none;
 }
-.inside summary > svg,
+.inside summary > svg:first-child,
 .routines svg {
   color: var(--gold);
 }
-.inside details[open] summary > svg:last-child {
+.inside details[open]:not([data-closing]) summary > svg:last-child {
   transform: rotate(180deg);
-}
-.inside details[open] {
-  padding-bottom: 16px;
 }
 .inside strong,
 .routines strong {
@@ -133,8 +155,7 @@
 .routines {
   display: grid;
   gap: 12px;
-  padding-bottom: 14px;
-  margin-bottom: 4px;
+  padding-block: 14px;
   text-align: left;
   border-bottom: 1px solid #fff5e82b;
 }
@@ -174,6 +195,45 @@
   display: grid;
   width: 100%;
   gap: 10px;
+  padding-top: 8px;
+}
+.steps {
+  display: grid;
+  width: 100%;
+  gap: 18px;
+  text-align: left;
+}
+.steps > li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 12px;
+}
+.steps > li > div {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.steps > li > div > strong {
+  font-weight: 600;
+  line-height: 28px;
+}
+.steps .qr {
+  justify-self: start;
+  justify-items: start;
+  margin: 0;
+}
+.step {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff5e81a;
+  box-shadow: inset 0 0 0 1px #ffd29c66;
+  color: var(--gold);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .error {
@@ -193,6 +253,7 @@
 }
 
 .check {
+  position: relative;
   display: grid;
   width: 32px;
   height: 32px;
@@ -231,4 +292,56 @@
   justify-items: center;
   gap: 8px;
   margin: 4px 0 6px;
+}
+
+/* The check lands with one ring of light; reduced motion shows it still. */
+@media (prefers-reduced-motion: no-preference) {
+  .open .check {
+    animation: pop 520ms 250ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+  .open .check::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px #ffd29c;
+    animation: ring 900ms 420ms ease-out both;
+  }
+  .open > :not(.check, div:first-child) {
+    animation: rise 480ms 380ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .open > .app {
+    animation-delay: 480ms;
+  }
+  .open > .app ~ * {
+    animation-delay: 560ms;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+@keyframes ring {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.opening {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  max-width: 22rem;
 }
