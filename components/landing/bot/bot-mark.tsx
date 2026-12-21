@@ -28,6 +28,7 @@ import {
   interpolateEyes,
   paintEyes,
 } from "./character-eyes"
+import { demoBodyTargets, demoGaze } from "./demo-avatar-motion"
 import { subscribeCharacterFrame } from "./character-runtime"
 import { createCharacterBurst } from "./character-burst"
 import { createCharacterReactions } from "./character-reactions"
@@ -55,7 +56,7 @@ export function BotMark({
   state?: CharacterState
   active?: boolean
   sequence?: CharacterSequence
-  compact?: boolean
+  compact?: boolean | "demo"
   /** Light the body like a soft 3D form: key light, bounce rim and a gloss. */
   dimensional?: boolean
   personality?: string
@@ -77,6 +78,7 @@ export function BotMark({
     controls.current = { state, active }
     syncAnimation.current?.()
   }, [state, active])
+  const demo = compact === "demo"
   const geometry = CHARACTER_GEOMETRY[shape]
   const initialState = sequence ? sequenceState(sequence, 0).state : "idle"
   const initialEyes = useMemo(
@@ -85,10 +87,11 @@ export function BotMark({
         ? paintEyes(
             expressionPair(initialState, EXPRESSION_POOLS[initialState][0]),
             shape,
-            initialState
+            initialState,
+            { centered: demo }
           )
         : geometry.eyes,
-    [compact, sequence, initialState, shape, geometry]
+    [compact, demo, sequence, initialState, shape, geometry]
   )
   const scale = compact ? avatarScale(shape) : geometry.scale
   const neutralTransform = `translate(${HEAD_CENTER} ${HEAD_CENTER}) scale(${scale}) translate(${-HEAD_CENTER} ${-HEAD_CENTER})`
@@ -100,8 +103,9 @@ export function BotMark({
     const seed = characterSeed(personality ?? id)
     const random = seededRandom(seed)
     const tempo = compact ? 0.88 + random() * 0.24 : 1
+    const offset = demo ? seededRandom(characterSeed(id))() * 2.6 : 0
     const bursts =
-      !compact && confetti.current
+      (!compact || demo) && confetti.current
         ? createCharacterBurst(confetti.current, random, HEAD_CENTER)
         : null
     const react = createCharacterReactions(random)
@@ -152,7 +156,7 @@ export function BotMark({
     let boundsRead = 0
     let elapsed = 0
     let nextBlink = 1500 + random() * 5500
-    let blinkStarted = 0
+    let blinkStarted = demo ? -Infinity : 0
     let doubleBlink = false
     let inView = false
     let unsubscribe: (() => void) | undefined
@@ -180,7 +184,8 @@ export function BotMark({
           ? paintEyes(
               expressionPair(stillState, EXPRESSION_POOLS[stillState][0]),
               shape,
-              stillState
+              stillState,
+              { centered: demo }
             )
           : initialEyes
       stillEyes.forEach((eye, index) =>
@@ -230,12 +235,20 @@ export function BotMark({
       if (phase.state !== currentState) {
         currentState = phase.state
         element.dataset.state = currentState
-        stateStarted = elapsed - phase.stateTime
+        stateStarted = demo ? elapsed : elapsed - phase.stateTime
         expressionIndex = 0
-        changeExpression(EXPRESSION_POOLS[currentState][0], 8)
+        changeExpression(EXPRESSION_POOLS[currentState][0], demo ? 18 : 8)
         const [min, max] = EXPRESSION_CADENCE[currentState]
         nextExpression = elapsed + min + random() * (max - min)
-        blinkStarted = currentState === "waking" ? -Infinity : elapsed
+        blinkStarted = demo || currentState === "waking" ? -Infinity : elapsed
+        if (demo && currentState === "playful") {
+          winkStarted = elapsed
+          winkEye = random() < 0.5 ? 0 : 1
+        }
+        if (demo && currentState === "celebrate") {
+          bursts?.clear()
+          bursts?.burst(10, 1.4, 2.5)
+        }
         nextBlink = elapsed + 1500 + random() * 5500
         nextWander = elapsed + 500 + random() * 900
         nextNod = elapsed + 1200 + random() * 1000
@@ -279,11 +292,29 @@ export function BotMark({
                     : 1
       if (reaction.eyeSize !== undefined) eyeSize.target = reaction.eyeSize
       stepSpring(eyeSize, 9, 0.85, dt)
-      const targets = (compact ? avatarBodyTargets : bodyTargets)(
-        currentState,
-        elapsed / 1000,
-        (elapsed - stateStarted) / 1000
-      )
+      if (time - boundsRead > 200) {
+        bounds = element.getBoundingClientRect()
+        boundsRead = time
+      }
+      const nearPointer =
+        !compact ||
+        (pointer &&
+          pointer.x >= bounds.left - bounds.width &&
+          pointer.x <= bounds.right + bounds.width &&
+          pointer.y >= bounds.top - bounds.height &&
+          pointer.y <= bounds.bottom + bounds.height)
+      const target = demo
+        ? demoGaze(pointer, bounds)
+        : gazeTarget(nearPointer ? pointer : null, bounds)
+      const seconds = elapsed / 1000
+      const stateSeconds = (elapsed - stateStarted) / 1000
+      const targets = demo
+        ? demoBodyTargets(currentState, seconds + offset, stateSeconds, target)
+        : (compact ? avatarBodyTargets : bodyTargets)(
+            currentState,
+            seconds,
+            stateSeconds
+          )
       if (
         !compact &&
         (currentState === "curious" || currentState === "listening") &&
@@ -323,10 +354,10 @@ export function BotMark({
       x.target = targets.x
       y.target = targets.y
       scaleY.target = targets.scaleY
-      stepSpring(rotation, 5, 0.9, dt)
-      stepSpring(x, 3.5, 1, dt)
-      stepSpring(y, 4, 1, dt)
-      stepSpring(scaleY, 10, 0.8, dt)
+      stepSpring(rotation, demo ? 20 : 5, 0.9, dt)
+      stepSpring(x, demo ? 16 : 3.5, 1, dt)
+      stepSpring(y, demo ? 22 : 4, demo ? 0.72 : 1, dt)
+      stepSpring(scaleY, demo ? 24 : 10, 0.8, dt)
       const spawnTime = elapsed % 3500
       morph.target = Number(
         !compact &&
@@ -359,18 +390,6 @@ export function BotMark({
       if (reaction.lid !== undefined) lid.target = reaction.lid
       stepSpring(lid, 26, 1, dt)
 
-      if (time - boundsRead > 200) {
-        bounds = element.getBoundingClientRect()
-        boundsRead = time
-      }
-      const nearPointer =
-        !compact ||
-        (pointer &&
-          pointer.x >= bounds.left - bounds.width &&
-          pointer.x <= bounds.right + bounds.width &&
-          pointer.y >= bounds.top - bounds.height &&
-          pointer.y <= bounds.bottom + bounds.height)
-      const target = gazeTarget(nearPointer ? pointer : null, bounds)
       trails?.update(
         elapsed,
         dt,
@@ -381,7 +400,10 @@ export function BotMark({
       gaze.x += (target.x - gaze.x) * ease
       gaze.y += (target.y - gaze.y) * ease
       if (elapsed >= nextWander) {
-        const wander = wanderGaze(currentState, random)
+        const wander = wanderGaze(
+          demo && currentState === "idle" ? "curious" : currentState,
+          random
+        )
         wanderX.target = wander.x
         wanderY.target = wander.y
         nextWander = elapsed + wander.ms
@@ -478,9 +500,11 @@ export function BotMark({
         expressionTo,
         clamp(expression.position, 0, 1)
       )
+      const tracking = demo ? target.x !== 0 || target.y !== 0 : pointer
       const painted = paintEyes(pair, shape, currentState, {
-        gazeX: gaze.x + wanderX.position * (pointer ? 0.2 : 1),
-        gazeY: gaze.y + wanderY.position * (pointer ? 0.2 : 1),
+        centered: demo,
+        gazeX: gaze.x + wanderX.position * (tracking ? 0.2 : 1),
+        gazeY: gaze.y + wanderY.position * (tracking ? 0.2 : 1),
         time: elapsed,
         lid: lid.position,
         size: eyeSize.position,
@@ -540,6 +564,7 @@ export function BotMark({
     initialState,
     initialEyes,
     compact,
+    demo,
     personality,
     scale,
   ])
@@ -596,9 +621,9 @@ export function BotMark({
           </>
         )}
       </defs>
-      <g ref={confetti} />
+      <g ref={confetti} pointerEvents="none" />
       <g ref={trailsBack} />
-      {[0, 1].map((index) => (
+      {(demo ? [] : [0, 1]).map((index) => (
         <circle
           key={`dot-${index}`}
           ref={(element) => {
@@ -611,7 +636,7 @@ export function BotMark({
           opacity="0"
         />
       ))}
-      {[0, 1, 2, 3, 4].map((index) => (
+      {(demo ? [] : [0, 1, 2, 3, 4]).map((index) => (
         <circle
           key={`particle-${index}`}
           ref={(element) => {

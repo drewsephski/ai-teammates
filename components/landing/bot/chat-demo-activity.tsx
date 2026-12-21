@@ -34,7 +34,7 @@ export function DemoActivity({
         shape={author.shape}
         personality={author.id}
         state={state === "responding" ? "listening" : state}
-        compact
+        compact="demo"
         className={styles.activityAvatar}
       />
       <span>

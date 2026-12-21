@@ -39,7 +39,7 @@ export function createCharacterBurst(
   const range = (min: number, max: number) => min + random() * (max - min)
   let particles: Particle[] = []
   return {
-    burst(count: number, speedScale: number) {
+    burst(count: number, speedScale: number, sizeScale = 1) {
       for (let index = 0; index < count; index++) {
         const angle = (index / count) * Math.PI * 2 + range(-0.35, 0.35)
         const distance = (range(96, 116) * radius) / HEAD_CENTER
@@ -67,7 +67,7 @@ export function createCharacterBurst(
           vy: Math.sin(angle) * speed - range(20, 75),
           life: 0,
           max: range(0.45, 0.85),
-          radius: particleRadius,
+          radius: particleRadius * sizeScale,
           rotation,
           velocity,
           star,

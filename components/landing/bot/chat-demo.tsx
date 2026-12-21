@@ -28,6 +28,7 @@ export function BotChatDemo({ workspaceHref }: { workspaceHref: string }) {
   const frame = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
+  const [composing, setComposing] = useState(false)
   const [setupName, setSetupName] = useState("New bot")
   const {
     selectedId,
@@ -63,6 +64,19 @@ export function BotChatDemo({ workspaceHref }: { workspaceHref: string }) {
   const isHero = selectedId === "prospecting"
   const isSetup = selectedId === "new-bot"
   const selectedName = isSetup ? setupName : isHero ? hero.name : selected.name
+  const heroActivity =
+    hero.pending === "Thinking" || hero.pending === "Spawning"
+      ? "thinking"
+      : hero.pending
+        ? "working"
+        : undefined
+  const avatarState = (id: string, waiting: boolean) => {
+    if (invocation.pending[id]) return "thinking"
+    if (id === "prospecting" && heroActivity) return heroActivity
+    if (id === selectedId && (composing || (isHero && hero.draft)))
+      return "listening"
+    return waiting ? "curious" : "idle"
+  }
   const entries = isHero ? hero.entries : selected.entries
   const screen = isHero
     ? hero.screen
@@ -238,8 +252,7 @@ export function BotChatDemo({ workspaceHref }: { workspaceHref: string }) {
                         ...agent,
                         unread: false,
                       }}
-                      waiting={awaiting}
-                      working={currentHero && !!hero.pending}
+                      state={avatarState(agent.id, awaiting)}
                     />
                     {unread[agent.id] && agent.id !== selectedId && (
                       <span className={styles.unread} aria-hidden="true" />
@@ -305,8 +318,8 @@ export function BotChatDemo({ workspaceHref }: { workspaceHref: string }) {
           >
             <Avatar
               agent={{ ...selected, unread: false }}
-              size={18}
-              working={isHero && !!hero.pending}
+              size={26}
+              state={avatarState(selectedId, isSetup && setupWaiting)}
             />
             <span key={selectedName}>{selectedName}</span>
           </button>
@@ -431,20 +444,22 @@ export function BotChatDemo({ workspaceHref }: { workspaceHref: string }) {
                 agent={invocation.pending[selectedId]}
               />
             )}
-            {isHero && hero.pending && (
+            {isHero && heroActivity && (
               <DemoActivity
                 name={selectedName}
                 agent={selected}
-                state={
-                  hero.pending === "Thinking" || hero.pending === "Spawning"
-                    ? "thinking"
-                    : "working"
-                }
+                state={heroActivity}
               />
             )}
           </div>
         </div>
-        <div className={styles.composerArea}>
+        <div
+          className={styles.composerArea}
+          onFocus={(event) =>
+            setComposing(event.target instanceof HTMLTextAreaElement)
+          }
+          onBlur={() => setComposing(false)}
+        >
           <div className={styles.composerFade} aria-hidden="true" />
           <DemoComposer
             demoDraft={isHero ? hero.draft : undefined}

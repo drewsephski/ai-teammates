@@ -33,7 +33,7 @@ export function DemoResponse({
       className={styles.responseRow}
       data-slot={confirmation ? "demo-confirmation" : "demo-response"}
     >
-      <DemoAvatar agent={{ ...author, unread: false }} size={24} />
+      <DemoAvatar agent={{ ...author, unread: false }} size={26} reply />
       <div className={styles.responseBody}>
         {(showAuthor ?? agent?.group) && (
           <p className={styles.author}>{name}</p>

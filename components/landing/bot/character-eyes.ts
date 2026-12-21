@@ -225,6 +225,7 @@ export function paintEyes(
   shape: CharacterShape,
   state: CharacterState,
   {
+    centered = false,
     gazeX = 0,
     gazeY = 0,
     time = 0,
@@ -234,6 +235,7 @@ export function paintEyes(
     winkProgress = -1,
     spin = null,
   }: {
+    centered?: boolean
     gazeX?: number
     gazeY?: number
     time?: number
@@ -250,6 +252,12 @@ export function paintEyes(
   const gap = idle ? 1 : 1.18
   const scale = 0.92 / (SHAPE_SCALES[shape] ?? 1)
   const centers = pair.map(centroid)
+  // Some poses already look far off to one side. For pointer tracking, keep
+  // the expression's spacing and tilt but let gaze choose the direction.
+  if (centered) {
+    gazeX += (HEAD_CENTER - (centers[0][0] + centers[1][0]) / 2) * gap
+    gazeY += HEAD_CENTER - (centers[0][1] + centers[1][1]) / 2
+  }
   const leftDX = "leftDX" in face ? face.leftDX : 0
   const spacing =
     Math.abs(centers[1][0] - centers[0][0] - leftDX) * face.sx * gap
