@@ -5,7 +5,7 @@ import { inArray } from "drizzle-orm"
 import { db } from "@/db"
 import { chats } from "@/db/schema"
 import {
-  ERASED_TAG,
+  verifiedErasure,
   eraseChatSession,
   sweepOrphanSessions,
 } from "@/lib/trigger-session-erasure"
@@ -27,15 +27,11 @@ export const eraseOrphanSessions = schedules.task({
           type: "chat.agent",
           limit: 100,
         })) {
-          const ended =
-            session.closedAt !== null ||
-            (session.expiresAt !== null &&
-              session.expiresAt.getTime() <= Date.now())
           yield {
             externalId: session.externalId,
             createdAt: session.createdAt,
             // An erasure that stopped before closing is finished next time
-            erased: session.tags.includes(ERASED_TAG) && ended,
+            erased: verifiedErasure(session),
           }
         }
       },

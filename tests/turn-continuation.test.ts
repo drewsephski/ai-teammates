@@ -8,6 +8,8 @@ import {
 } from "@/lib/routine-policy"
 import {
   continuationDepth,
+  computerRequest,
+  continuationAllowance,
   continuationDispatch,
   continuationMessageId,
   MAX_FREE_TURN_CONTINUATIONS,
@@ -17,6 +19,7 @@ import {
   stepWaitsForPerson,
 } from "@/lib/turn-continuation"
 
+import { FREE_COMPUTER_CALLS_PER_TURN as ceiling } from "@/lib/sandbox-policy"
 const cutOff = {
   capReached: true,
   lastFinishReason: "tool-calls",
@@ -173,4 +176,43 @@ test("a takeover or private key prompt at the step cap cannot restart the comput
     step("readScreen", { status: "busy", heldBy: "another bot" }),
     false
   )
+})
+
+test("paid and gift-funded computer work needs fresh seconds even on ChatGPT", () => {
+  const canContinue = (
+    calls: number,
+    sandbox: number,
+    ai = 1,
+    chatgpt = false
+  ) =>
+    shouldContinueTurn({
+      ...cutOff,
+      allowanceLeft: continuationAllowance(calls, chatgpt, { ai, sandbox }),
+    })
+  for (const [tier, prior] of [
+    ["paid", 0],
+    ["gift", 2],
+  ] as const) {
+    const first = computerRequest(prior, false)
+    assert.equal(first.count, prior + 1)
+    assert.equal(canContinue(first.count, 0), false, tier)
+    assert.equal(canContinue(first.count, 0, 0, true), false)
+    assert.equal(canContinue(first.count, 1, 0, true), true)
+    assert.equal(canContinue(first.count, 1, 0), false)
+    assert.equal(canContinue(first.count, 1), true)
+  }
+  assert.equal(canContinue(0, 0), true)
+  assert.deepEqual(computerRequest(ceiling - 1, true), {
+    count: ceiling,
+    limited: false,
+  })
+  assert.deepEqual(computerRequest(ceiling, true), {
+    count: ceiling + 1,
+    limited: true,
+  })
+  assert.deepEqual(computerRequest(ceiling + 2, false), {
+    count: ceiling + 3,
+    limited: false,
+  })
+  assert.equal(computerRequest(0, false).count, 1)
 })

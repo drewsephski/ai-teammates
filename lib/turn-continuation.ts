@@ -1,4 +1,19 @@
+import { FREE_COMPUTER_CALLS_PER_TURN } from "./sandbox-policy"
 import { isComputerBusy } from "./computer-lease-policy"
+
+// This is a signal for continuation, independent of billable sandbox time.
+export function computerRequest(previous: number, free: boolean) {
+  const count = previous + 1
+  return { count, limited: free && count > FREE_COMPUTER_CALLS_PER_TURN }
+}
+
+export function continuationAllowance(
+  calls: number,
+  chatgpt: boolean,
+  remaining: { ai: number; sandbox: number }
+) {
+  return (chatgpt || remaining.ai > 0) && (calls === 0 || remaining.sandbox > 0)
+}
 
 // A turn that reaches its step or time cap while the bot is still working is
 // carried on by a server-sent "continue" message, so long tasks don't stop

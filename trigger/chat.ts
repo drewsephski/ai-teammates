@@ -70,11 +70,14 @@ import {
 import {
   parseRoutineRunIdentity,
   routineClock,
+  selectChatMember,
   unattendedOrigin,
 } from "@/lib/routine-policy"
 import {
   CONTINUATION_DELAY,
   continuationDepth,
+  computerRequest,
+  continuationAllowance,
   continuationMessageId,
   rootMessageId,
   shouldContinueTurn,
@@ -87,8 +90,13 @@ import {
   settleTurnCredit,
 } from "@/lib/turn-credit-settlement"
 import {
-  formatBudget,
-  formatSpend,
+  enqueueContinuation,
+  turnActivityIdentity,
+  turnReport,
+  type ContinuationState,
+  type TurnReport,
+} from "@/lib/turn-outcome"
+import {
   LOOP_STEP_LIMIT,
   priorTaskSpend,
   repeatedSteps,
@@ -188,7 +196,7 @@ import {
 // owner was checked when the session started; every callback ID is bound to
 // that trusted session before loading it. botId comes from the browser, so
 // it only ever picks among the chat's own members; without one the first answers.
-async function getChatBots(chatId: string, botId?: string) {
+async function getChatRoster(chatId: string, botId?: string) {
   assertWorkerChatSession(chatId)
   const row = await db.query.chats.findFirst({
     where: eq(chats.id, chatId),
@@ -200,11 +208,17 @@ async function getChatBots(chatId: string, botId?: string) {
     },
   })
 
-  const bots = row?.members.map((member) => member.bot) ?? []
-  const bot = bots.find((bot) => bot.id === botId) ?? bots[0]
-  if (!row || !bot) throw new Error("Bot is not in this chat")
+  if (!row) throw new Error("Chat not found")
+  const bots = row.members
+    .map((member) => member.bot)
+    .filter((bot) => bot.userId === row.userId)
+  return { chat: row, bots, bot: selectChatMember(bots, botId) }
+}
 
-  return { chat: row, bots, bot }
+async function getChatBots(chatId: string, botId?: string) {
+  const { chat, bots, bot } = await getChatRoster(chatId, botId)
+  if (!bot) throw new Error("Bot is not in this chat")
+  return { chat, bots, bot }
 }
 
 const turnModelUsage = chat.local<{
@@ -255,6 +269,7 @@ const turnModelUsage = chat.local<{
   // The turn stopped at TURN_STEP_LIMIT or TURN_TIME_LIMIT_MS, or because it
   // spent what was left, and why its last step ended
   capReached: boolean
+  accountingFailed: boolean
   spendCapReached: boolean
   lastFinishReason?: string
   startedAt: number
@@ -386,6 +401,7 @@ export const chatAgent = chat
         priorSpend: 0,
         credit: createTurnCredit(),
         capReached: false,
+        accountingFailed: false,
         spendCapReached: false,
         startedAt: Date.now(),
         messageId: "",
@@ -426,6 +442,7 @@ export const chatAgent = chat
       turnModelUsage.computerOwner = undefined
       turnModelUsage.computerBusy = undefined
       turnModelUsage.capReached = false
+      turnModelUsage.accountingFailed = false
       turnModelUsage.spendCapReached = false
       turnModelUsage.lastFinishReason = undefined
       turnModelUsage.startedAt = Date.now()
@@ -460,7 +477,10 @@ export const chatAgent = chat
         chat: { kind, userId },
         bots,
         bot,
-      } = await getChatBots(chatId, clientData?.botId)
+      } = await getChatRoster(chatId, clientData?.botId)
+      // Tools resolve before onTurnStart. Let run reject the stale selection
+      // after the message ID has been bound for outcome reporting.
+      if (!bot) return {}
 
       // These reads only depend on the bound chat and its selected member.
       const [plan, fantasy, session, { memoryOn }] = await Promise.all([
@@ -478,10 +498,12 @@ export const chatAgent = chat
       let checkedAt = 0
       let screenViewed = false
       const getComputerId = async (holdMs?: number) => {
-        if (
-          plan.tier === "free" &&
-          ++turnModelUsage.computerCalls > FREE_COMPUTER_CALLS_PER_TURN
+        const request = computerRequest(
+          turnModelUsage.computerCalls,
+          plan.tier === "free"
         )
+        turnModelUsage.computerCalls = request.count
+        if (request.limited)
           throw new Error(
             `The free plan allows ${FREE_COMPUTER_CALLS_PER_TURN} computer steps per reply. Stop using the computer now and report what you've done so far.`
           )
@@ -1137,7 +1159,8 @@ export const chatAgent = chat
       // A task cut off by the step or time cap carries on in a new turn, so
       // long work doesn't stop midway. The next turn re-checks the allowance
       // itself; this check only avoids posting a turn that would be refused.
-      let continuing = false
+      let continuation: ContinuationState = "none"
+      let eligible = false
       if (row && turnModelUsage.capReached) {
         const after = await getUsage(row.userId).catch(
           (usageError: unknown) => {
@@ -1145,7 +1168,19 @@ export const chatAgent = chat
             return undefined
           }
         )
-        continuing =
+        const allowance =
+          !!after &&
+          continuationAllowance(
+            turnModelUsage.computerCalls,
+            turnModelUsage.chatgpt,
+            after.remaining
+          )
+        continuation = !after
+          ? "unavailable"
+          : allowance
+            ? "limit"
+            : "exhausted"
+        eligible =
           !!after &&
           shouldContinueTurn({
             capReached: turnModelUsage.capReached,
@@ -1158,77 +1193,98 @@ export const chatAgent = chat
             spendCapReached:
               turnModelUsage.spendCapReached || !!turnModelUsage.stop,
             computerBusy: !!turnModelUsage.computerBusy,
-            allowanceLeft:
-              (turnModelUsage.chatgpt || after.remaining.ai > 0) &&
-              // Computer work can't go on without computer time
-              (turnModelUsage.computerCalls === 0 ||
-                after.remaining.sandbox > 0),
+            allowanceLeft: allowance,
             free: after.tier === "free",
             messageId: turnModelUsage.messageId,
             responsePartTypes:
               responseMessage?.parts.map((part) => part.type) ?? [],
           })
       }
-      if (continuing) {
+      if (eligible) {
         // Posted from its own task once this run has exited, because a
         // message that arrives while the run is alive doesn't boot the next
         const messageId = continuationMessageId(turnModelUsage.messageId)
-        continuing = await continueTurn
-          .trigger(
-            {
-              chatId,
-              previousRunId: runId,
-              messageId,
-              botId: responseMessage?.metadata?.botId,
-            },
-            {
-              delay: CONTINUATION_DELAY,
-              idempotencyKey: await idempotencyKeys.create(messageId, {
-                scope: "global",
-              }),
-              tags: [`chat:${chatId}`],
-            }
-          )
-          .then(
-            () => true,
-            (continueError: unknown) => {
-              Sentry.captureException(continueError, {
-                extra: { chatId, turn },
-              })
-              return false
-            }
-          )
+        continuation = await enqueueContinuation(
+          async () =>
+            continueTurn.trigger(
+              {
+                chatId,
+                previousRunId: runId,
+                messageId,
+                botId: responseMessage?.metadata?.botId,
+              },
+              {
+                delay: CONTINUATION_DELAY,
+                idempotencyKey: await idempotencyKeys.create(messageId, {
+                  scope: "global",
+                }),
+                tags: [`chat:${chatId}`],
+              }
+            ),
+          (error) => Sentry.captureException(error, { extra: { chatId, turn } })
+        )
       }
-
+      const continuing = continuation === "queued"
+      const parts = responseMessage?.parts ?? []
+      const question = parts.findLast(
+        (part) =>
+          part.type === "tool-askUser" && part.state === "output-available"
+      )
+      const report = turnReport({
+        continuation,
+        failed,
+        refused,
+        stopped,
+        approvalRequested: turnModelUsage.approvalRequested,
+        waitingForPerson: turnModelUsage.waitingForPerson,
+        question:
+          question?.type === "tool-askUser" &&
+          question.state === "output-available"
+            ? question.output.question
+            : undefined,
+        secret: pendingSecretRequest(responseMessage),
+        teamAction: parts.some(
+          (part) =>
+            [
+              "tool-createTeammate",
+              "tool-createGroupChat",
+              "tool-delegateToTeammate",
+            ].includes(part.type) &&
+            "state" in part &&
+            part.state === "output-available"
+        ),
+        lastFinishReason: turnModelUsage.lastFinishReason ?? finishReason,
+        accountingFailed: turnModelUsage.accountingFailed,
+        spendCapReached: turnModelUsage.spendCapReached,
+        stop: turnModelUsage.stop,
+        budget: turnModelUsage.budget,
+        credited: turnModelUsage.credit.credited,
+        computerBusy: turnModelUsage.computerBusy,
+      })
       // A routine's run reports how it went once its task is done, so its
       // status is the truth
       // Including the turns an approval wakes, which carry on the run's task
       if (
         row &&
-        !continuing &&
+        report &&
         parseRoutineRunIdentity(turnModelUsage.originMessageId)
       )
         await recordRoutineRunOutcome(
           row.userId,
           turnModelUsage.originMessageId,
-          routineTurnOutcome({
-            failed,
-            refused,
-            responseMessage,
-          })
+          report.outcome
         ).catch((routineError: unknown) =>
           Sentry.captureException(routineError, { extra: { chatId, turn } })
         )
 
       // A continuing task reports when it's actually done
-      if (row && !continuing)
+      if (row && report?.notice)
         await reportUnattendedTurn({
           userId: row.userId,
           chatId,
           runId,
           turn,
-          failed,
-          refused,
+          notice: report.notice,
           responseMessage,
         }).catch((reportError: unknown) =>
           Sentry.captureException(reportError, { extra: { chatId, turn } })
@@ -1597,6 +1653,7 @@ export const chatAgent = chat
             )
             await accounting.record(usage, model.modelId)
             if (accounting.failed) {
+              turnModelUsage.accountingFailed = true
               // Do not continue a task past a failed hold, even at a step cap.
               turnModelUsage.spendCapReached = true
               Sentry.captureMessage("Chat step accounting failed", "error")
@@ -1682,63 +1739,6 @@ function pendingSecretRequest(message?: ChatUIMessage) {
     : undefined
 }
 
-// How a routine's run ended: stopped for the owner, failed, or done
-function routineTurnOutcome({
-  failed,
-  refused,
-  responseMessage,
-}: {
-  failed: boolean
-  refused: boolean
-  responseMessage?: ChatUIMessage
-}) {
-  const question = responseMessage?.parts.findLast(
-    (part) => part.type === "tool-askUser" && part.state === "output-available"
-  )
-  if (turnModelUsage.approvalRequested)
-    return { status: "blocked" as const, detail: "Waiting for your approval" }
-  const secret = pendingSecretRequest(responseMessage)
-  if (secret)
-    return {
-      status: "blocked" as const,
-      detail: `Waiting for you to save ${secret.label}`.slice(0, 300),
-    }
-  if (
-    question?.type === "tool-askUser" &&
-    question.state === "output-available"
-  )
-    return {
-      status: "blocked" as const,
-      detail: question.output.question.slice(0, 300),
-    }
-  if (refused)
-    return {
-      status: "failed" as const,
-      detail: "Your AI allowance ran out before the run finished.",
-    }
-  if (failed)
-    return {
-      status: "failed" as const,
-      detail: "Something went wrong during the run. Open the chat to retry.",
-    }
-  if (turnModelUsage.stop === "budget" && turnModelUsage.budget)
-    return {
-      status: "blocked" as const,
-      detail: `Stopped at the bot's ${formatBudget(turnModelUsage.budget)} limit per task.`,
-    }
-  if (turnModelUsage.stop === "loop")
-    return {
-      status: "failed" as const,
-      detail: "It kept repeating the same step, so Krafty stopped it.",
-    }
-  if (turnModelUsage.computerBusy)
-    return {
-      status: "failed" as const,
-      detail: `${turnModelUsage.computerBusy} was using the computer.`,
-    }
-  return { status: "completed" as const }
-}
-
 // A person who wasn't watching hears about the turn: work a routine, a
 // delegation, an approval or a task started, and any turn long enough that
 // they've probably walked away. An approval request was already announced.
@@ -1748,11 +1748,9 @@ async function reportUnattendedTurn(turn: {
   chatId: string
   runId: string
   turn: number
-  failed: boolean
-  refused: boolean
+  notice: NonNullable<TurnReport["notice"]>
   responseMessage?: ChatUIMessage
 }) {
-  if (turnModelUsage.approvalRequested) return
   const origin = unattendedOrigin(turnModelUsage.messageId)
   // A task that ran through continuation turns was long, however short its
   // last turn was
@@ -1770,115 +1768,25 @@ async function reportUnattendedTurn(turn: {
     : []
   const name = bot?.name ?? "Your bot"
   const parts = turn.responseMessage?.parts ?? []
-  const question = parts.findLast(
-    (part) => part.type === "tool-askUser" && part.state === "output-available"
-  )
   const text = chatPreview(
     parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(" ")
   ).slice(0, 200)
-  const path = `/chats/${turn.chatId}`
-  const dedupeKey = `turn:${turn.runId}:${turn.turn}`
-
-  if (
-    question?.type === "tool-askUser" &&
-    question.state === "output-available"
-  ) {
-    await recordActivity(
-      {
-        userId: turn.userId,
-        kind: "question_asked",
-        title: `${name} has a question`,
-        detail: question.output.question,
-        botId: bot?.id,
-        chatId: turn.chatId,
-        dedupeKey,
-      },
-      { title: `${name} has a question`, body: question.output.question, path }
-    )
-    return
-  }
-  // A key card waits for the person the same way a question does
-  const secret = pendingSecretRequest(turn.responseMessage)
-  if (secret) {
-    const title = `${name} needs ${secret.label}`
-    const body = `Open the chat to save it. ${secret.description}`
-    await recordActivity(
-      {
-        userId: turn.userId,
-        kind: "question_asked",
-        title,
-        detail: body,
-        botId: bot?.id,
-        chatId: turn.chatId,
-        dedupeKey,
-      },
-      { title, body, path }
-    )
-    return
-  }
-  // Another bot had the computer: the work didn't fail, it waits for a rerun
-  if (origin && turnModelUsage.computerBusy) {
-    const title = `${name} couldn't use the computer`
-    const body = `${turnModelUsage.computerBusy} was using it. Run it again later.`
-    await recordActivity(
-      {
-        userId: turn.userId,
-        kind: "work_failed",
-        title,
-        detail: body,
-        botId: bot?.id,
-        chatId: turn.chatId,
-        dedupeKey,
-      },
-      { title, body, path }
-    )
-    return
-  }
-  // Stopped on purpose: at the bot's limit per task, or in a loop
-  if (!turn.failed && turnModelUsage.stop) {
-    const title =
-      turnModelUsage.stop === "budget"
-        ? `${name} stopped at its spend limit`
-        : `${name} stopped repeating itself`
-    const body =
-      turnModelUsage.stop === "budget" && turnModelUsage.budget
-        ? `It used its ${formatBudget(turnModelUsage.budget)} limit for this task. Open the chat to keep going.`
-        : turnModelUsage.credit.credited > 0
-          ? `It kept taking the same step, so Krafty stopped it and gave back ${formatSpend(turnModelUsage.credit.credited)}.`
-          : "It kept taking the same step, so Krafty stopped it."
-    await recordActivity(
-      {
-        userId: turn.userId,
-        kind: "work_failed",
-        title,
-        detail: body,
-        botId: bot?.id,
-        chatId: turn.chatId,
-        dedupeKey,
-      },
-      { title, body, path }
-    )
-    return
-  }
-  const failed = turn.failed || turn.refused
-  const title = failed
-    ? `${name} couldn't finish`
-    : `${name} finished${origin === "routine" ? " a routine" : ""}`
-  const body = turn.refused
-    ? "Your AI allowance ran out before the work was done."
-    : failed
-      ? "Something went wrong. Open the chat to retry."
-      : text || "Open the chat to see the result."
+  const title = `${name} ${turn.notice.title}${turn.notice.kind === "work_finished" && origin === "routine" ? " a routine" : ""}`
+  const body = turn.notice.body ?? (text || "Open the chat to see the result.")
   await recordActivity(
     {
       userId: turn.userId,
-      kind: failed ? "work_failed" : "work_finished",
+      kind: turn.notice.kind,
       title,
       detail: body,
       botId: bot?.id,
       chatId: turn.chatId,
-      dedupeKey,
+      ...turnActivityIdentity(
+        turnModelUsage.originMessageId,
+        turn.runId,
+        turn.turn
+      ),
     },
-    { title, body, path }
+    { title, body, path: `/chats/${turn.chatId}` }
   )
 }

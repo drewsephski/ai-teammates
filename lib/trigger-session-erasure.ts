@@ -18,7 +18,55 @@ import { ApiError, runs, sessions } from "@trigger.dev/sdk"
 // Then the session is closed, and the run cancelled first so it can't write
 // again. Each step can run again; see docs/data-retention.md.
 
-export const ERASED_TAG = "erased"
+const PENDING_TAG = "erased-pending"
+const VERIFIED_TAG = "erased-verified-v2"
+
+type MarkerSession = {
+  closedAt: Date | null
+  expiresAt: Date | null
+  tags: string[]
+}
+function ended(session: MarkerSession) {
+  return (
+    session.closedAt !== null ||
+    (session.expiresAt !== null && session.expiresAt.getTime() <= Date.now())
+  )
+}
+
+export function verifiedErasure(session: MarkerSession) {
+  return (
+    ended(session) &&
+    session.tags.length === 1 &&
+    session.tags[0] === VERIFIED_TAG
+  )
+}
+
+async function mark(chatId: string, tag: string) {
+  const updated = await sessions.update(chatId, {
+    metadata: { erasedAt: new Date().toISOString() },
+    tags: [tag],
+  })
+  if (
+    updated.tags.length !== 1 ||
+    updated.tags[0] !== tag ||
+    typeof updated.metadata?.erasedAt !== "string" ||
+    Object.keys(updated.metadata).length !== 1 ||
+    (tag === VERIFIED_TAG && !verifiedErasure(updated))
+  )
+    throw new Error("Session erasure marker was not confirmed")
+}
+
+export function assertEmptyTranscript(body: unknown) {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !("messages" in body) ||
+    !Array.isArray(body.messages)
+  )
+    throw new Error("Invalid transcript response")
+  if (body.messages.length)
+    throw new Error("Trigger.dev still serves this chat's transcript")
+}
 
 type SessionState = {
   open: boolean
@@ -31,6 +79,7 @@ export type ErasureSteps = {
   stopRun: (runId: string) => Promise<void>
   trimOutput: (chatId: string) => Promise<void>
   clearSnapshot: (chatId: string) => Promise<void>
+  scrub: (chatId: string) => Promise<void>
   markErased: (chatId: string) => Promise<void>
   close: (chatId: string, reason: string) => Promise<void>
   // Throws while Trigger.dev still serves part of the conversation
@@ -61,37 +110,61 @@ const sessionPath = (chatId: string) =>
 const EMPTY_SNAPSHOT = () =>
   JSON.stringify({ version: 2, savedAt: Date.now(), messages: [], state: null })
 
+type RunControl = {
+  cancel: (id: string) => Promise<unknown>
+  retrieve: (id: string) => Promise<{ isCompleted: boolean }>
+  sleep: () => Promise<void>
+}
+
+// The SDK does not accept a cancellation signal. Bound the caller's wait
+// and race each operation so late replies cannot advance erasure.
+export async function stopSessionRun(
+  id: string,
+  control: RunControl,
+  timeoutMs = 15000
+) {
+  const failure = new Error(
+    "Could not confirm the chat run stopped. Try again."
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(failure), timeoutMs)
+  })
+  try {
+    await Promise.race([control.cancel(id), deadline])
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const run = await Promise.race([control.retrieve(id), deadline])
+      if (run.isCompleted === true) return
+      if (attempt < 9) await Promise.race([control.sleep(), deadline])
+    }
+  } catch {
+    throw failure
+  } finally {
+    clearTimeout(timer)
+  }
+  throw failure
+}
+
 export const triggerErasureSteps: ErasureSteps = {
   retrieve: async (chatId) => {
     try {
       const session = await sessions.retrieve(chatId)
-      const expired =
-        session.expiresAt !== null && session.expiresAt.getTime() <= Date.now()
       return {
-        open: session.closedAt === null && !expired,
+        open: !ended(session),
         runId: session.currentRunId,
-        erased: typeof session.metadata?.erasedAt === "string",
+        erased: verifiedErasure(session),
       }
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 404) return
       throw cause
     }
   },
-  stopRun: async (runId) => {
-    try {
-      await runs.cancel(runId)
-    } catch (cause) {
-      // Already finished
-      if (cause instanceof ApiError && (cause.status ?? 500) < 500) return
-      throw cause
-    }
-    // A cancelled run can still be flushing; give it a moment to stop writing
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const run = await runs.retrieve(runId)
-      if (run.isCompleted) return
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-    }
-  },
+  stopRun: (runId) =>
+    stopSessionRun(runId, {
+      cancel: (id) => runs.cancel(id, { retry: { maxAttempts: 1 } }),
+      retrieve: (id) => runs.retrieve(id, { retry: { maxAttempts: 1 } }),
+      sleep: () => new Promise((resolve) => setTimeout(resolve, 1000)),
+    }),
   trimOutput: async (chatId) => {
     // Past the tail: S2 trims through the trim command itself
     await sessions.open(chatId).out.trimTo(Number.MAX_SAFE_INTEGER)
@@ -125,12 +198,8 @@ export const triggerErasureSteps: ErasureSteps = {
     })
     if (!put.ok) throw new Error(`Snapshot overwrite failed (${put.status})`)
   },
-  markErased: async (chatId) => {
-    await sessions.update(chatId, {
-      metadata: { erasedAt: new Date().toISOString() },
-      tags: [ERASED_TAG],
-    })
-  },
+  scrub: (chatId) => mark(chatId, PENDING_TAG),
+  markErased: (chatId) => mark(chatId, VERIFIED_TAG),
   close: async (chatId, reason) => {
     try {
       await sessions.close(chatId, { reason })
@@ -144,9 +213,7 @@ export const triggerErasureSteps: ErasureSteps = {
     if (response.status === 404) return
     if (!response.ok)
       throw new Error(`Transcript check failed (${response.status})`)
-    const { messages } = (await response.json()) as { messages?: unknown[] }
-    if (messages?.length)
-      throw new Error("Trigger.dev still serves this chat's transcript")
+    assertEmptyTranscript(await response.json())
   },
 }
 
@@ -155,18 +222,33 @@ export async function eraseChatSession(
   reason: string,
   steps: ErasureSteps = triggerErasureSteps
 ): Promise<"absent" | "already erased" | "erased"> {
-  const session = await steps.retrieve(chatId)
+  let session = await steps.retrieve(chatId)
   if (!session) return "absent"
   if (session.erased && !session.open) return "already erased"
 
-  if (session.open) {
-    if (session.runId) await steps.stopRun(session.runId)
-    await steps.trimOutput(chatId)
+  if (session.open && session.runId) {
+    const stopped = session.runId
+    try {
+      await steps.stopRun(stopped)
+    } catch (error) {
+      if (!(await steps.retrieve(chatId))) return "absent"
+      throw error
+    }
+    session = await steps.retrieve(chatId)
+    if (!session) return "absent"
+    if (session.erased && !session.open) return "already erased"
+    if (
+      session.runId === undefined ||
+      (session.runId !== null && session.runId !== stopped)
+    )
+      throw new Error("The chat run changed. Try again.")
   }
+  if (session.open) await steps.trimOutput(chatId)
   await steps.clearSnapshot(chatId)
-  await steps.markErased(chatId)
+  await steps.scrub(chatId)
   if (session.open) await steps.close(chatId, reason)
   await steps.verify(chatId)
+  await steps.markErased(chatId)
   return "erased"
 }
 

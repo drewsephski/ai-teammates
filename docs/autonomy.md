@@ -171,3 +171,32 @@ Not enforced, only reduced:
 - Event triggers beyond the six in `ROUTINE_EVENTS` (GitHub, webhooks of the person's own), and an event option in the web and app routine forms (event routines are made in chat today).
 - Undo for app writes.
 - Approval from a lock-screen action without opening the app (today the action opens the app, which calls the API with the session).
+
+### Group membership at dispatch
+
+Scheduled, manual and event runs check the owner's current chat membership
+before plan checks and posting. A removed bot produces a skipped run. If the
+roster changes while queued, tools withhold access and the turn fails before
+calling a model. Only messages without a target default to the first bot.
+
+The timed claim advances cadence and reserves the run ID, summary and history
+together. Started includes preflight time. A repeated occurrence advances
+cadence without reposting. Preflight exceptions fail only that reservation.
+The transaction ends before provider calls or message dispatch.
+
+### Interrupted turns
+
+Only a queued continuation defers the routine outcome and activity. Pending
+approval, a question, a secret or a takeover waits for the owner. Pressing
+Stop, a failed enqueue or an unfinished tool step cut off by a limit produces
+an interruption report. A final answer can still finish at the allowance
+boundary. Credit settlement uses its own failure rules.
+
+### Recovering final reports
+
+Final activity stores the resolved routine run ID separately from the turn
+notification key. Timed recovery uses the latest matching owner, chat and
+run report since dispatch, with pending approvals checked before inferring
+completion. Unlinked activity and other turns in the same chat provide no
+evidence. A recorded terminal history row takes precedence. Event runs
+continue to require their own outcome and never infer success from activity.

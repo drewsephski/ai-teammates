@@ -77,15 +77,22 @@ regenerate and tool-result input; it is not evidence of a live exploit.
 
 **Erasure** (`lib/trigger-session-erasure.ts`), before the chat row is deleted:
 
-1. Cancel the running turn, so it can't write again.
+1. Request cancellation once. Require a terminal run within ten status
+   reads and a 15-second wait budget, then re-read the session before
+   trimming. A replacement run or unconfirmed stop leaves cleanup retryable.
+   This checks the observed writer and cannot lock out a later new turn.
 2. Trim `.out` to nothing with S2's trim command, which deletes the records
    (eventually consistent, typically within minutes). Trigger.dev allows this
    only while the session is open, so it happens before the close. Our
    credentials can't trim `.in`, which is why it is sealed.
 3. Overwrite the legacy transcript snapshot with an empty one.
 4. Replace session metadata and tags (For you binding, delegation links) with
-   an erasure marker, then close the session and check that Trigger.dev serves
-   no transcript.
+   `erased-pending` and a timestamp, then close the session. Only a missing
+   transcript (404) or an empty messages array allows the final
+   [session update](https://trigger.dev/docs/management/sessions/update).
+   Both deletion and the orphan sweep skip only ended sessions tagged
+   `erased-verified-v2`. Legacy, pending or failed updates require another
+   check. Closed sessions skip trimming.
 
 Account deletion waits for every chat's erasure and asks the person to retry on
 failure. Deleting a bot or group chat erases best effort
@@ -101,7 +108,7 @@ checks the whole sequence live against the development environment.
 | Run trace `chat.user_message`          | Nothing readable for sealed messages. Plaintext for the messages above, for the plan's log window                                                                                                                                                               |
 | Session output stream (`.out`)         | Trimmed. A session that had already closed or expired before erasure keeps about its last turn (chat.agent trims older turns itself)                                                                                                                            |
 | Transcript snapshots                   | Overwritten with an empty snapshot                                                                                                                                                                                                                              |
-| Session metadata and tags              | Replaced with `{ erasedAt }` and `erased`                                                                                                                                                                                                                       |
+| Session metadata and tags              | Replaced with `{ erasedAt }` and `erased-verified-v2`                                                                                                                                                                                                                       |
 | Session `basePayload` and run payloads | New sessions hold only the chat ID. Sessions started before this change keep their setup greeting (with the first name), delegation brief or For you prompt and quote, readable                                                                                 |
 | Run logs and traces                    | Our code logs no message text and Sentry gets IDs only (`trigger/init.ts`). Plan log retention: Free 1 day, Hobby 7 days, Pro 30 days ([pricing](https://trigger.dev/pricing))                                                                                  |
 | Run metadata and tags                  | IDs only: `botId`, `chat:<chatId>`, `for-you`                                                                                                                                                                                                                   |

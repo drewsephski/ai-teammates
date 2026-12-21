@@ -752,7 +752,9 @@ test("#34: a turn that reported but lost its outcome is settled from its report,
   await park(id)
   const messageId = policy.routineRunMessageId(id, due)
   // reportUnattendedTurn wrote (and pushed) this; recordRoutineRunOutcome failed
-  await db.insert(schema.activityEvents).values({
+  const { recordActivity } = await import("../lib/notify")
+  await recordActivity({
+    routineRunId: messageId,
     userId: STUCK,
     kind: "question_asked",
     title: "Relay has a question",
@@ -887,4 +889,331 @@ test("skipped and unstartable runs are in the history with why", async () => {
       ["skipped", "Out of allowance"],
     ]
   )
+})
+
+test("removing only the assigned member skips scheduled and manual runs", async () => {
+  const userId = "group_dispatch",
+    chatId = "dispatch_group",
+    botId = "dispatch_c"
+  const now = new Date()
+  await db.insert(schema.accountPlans).values({
+    userId,
+    tier: "paid",
+    periodStart: now,
+    periodEnd: new Date(+now + 86400000),
+    checkedAt: now,
+  })
+  const ids = ["dispatch_a", "dispatch_b", botId]
+  await db
+    .insert(schema.bots)
+    .values(ids.map((id) => ({ id, userId, name: "Bot", job: "Helper" })))
+  await db.insert(schema.chats).values({ id: chatId, userId, kind: "group" })
+  await db
+    .insert(schema.chatMembers)
+    .values(ids.map((botId) => ({ botId, chatId })))
+  const { id } = await lib.createRoutine(
+    userId,
+    input(botId, "group_dispatch_task"),
+    { chatId }
+  )
+  const { deps, posts, checked } = fakeDeps()
+  await lib.runRoutine(await row(id), new Date(+now - 60000), deps)
+  assert.deepEqual(
+    posts.map((p) => p.botId),
+    [botId]
+  )
+  await db.delete(schema.chatMembers).where(eq(schema.chatMembers.botId, botId))
+  const due = new Date(+now - 30000)
+  assert.equal(await lib.runRoutine(await row(id), due, deps), "skipped")
+  assert.match((await row(id)).lastError!, /no longer in this chat/)
+  const events = await db
+    .select()
+    .from(schema.activityEvents)
+    .where(
+      and(
+        eq(schema.activityEvents.userId, userId),
+        eq(schema.activityEvents.kind, "routine_skipped")
+      )
+    )
+  assert.equal(events.length, 1)
+  assert.equal((await lib.runRoutineNow(userId, id, deps)).status, "skipped")
+  assert.equal(posts.length, 1)
+  assert.equal(checked.length, 1)
+})
+
+test("timed claims reserve a fresh status and history once per occurrence", async () => {
+  for (const mode of ["success", "post", "check", "newer"]) {
+    const { id, due } = await dueRoutine(
+      OTHER,
+      "bot_other",
+      "second_" + mode,
+      365 * 86400000
+    )
+    const { deps, posts } = fakeDeps()
+    await lib.dispatchDueRoutines(due, 1, deps)
+    const first = posts[0].id
+    await lib.recordRoutineRunOutcome(
+      OTHER,
+      first,
+      mode === "success"
+        ? { status: "completed" }
+        : { status: "blocked", detail: "Old reason" }
+    )
+    const second = (await row(id)).nextRunAt!
+    const runId = policy.routineRunMessageId(id, second)
+    let observed: unknown
+    const result = await lib.dispatchDueRoutines(second, 1, {
+      check: async () => {
+        if (mode === "newer") await lib.runRoutineNow(OTHER, id, deps)
+        if (mode === "check" || mode === "newer") throw Error("preflight")
+        return undefined
+      },
+      post: async () => {
+        const summary = await row(id)
+        observed = [
+          summary.lastRunId,
+          summary.lastStatus,
+          summary.lastError,
+          (await runRow(runId)).status,
+        ]
+        if (mode === "post") throw Error("post")
+      },
+    })
+    if (mode === "success" || mode === "post")
+      assert.deepEqual(observed, [runId, "started", null, "started"])
+    assert.equal(result.failed, Number(mode !== "success"))
+    await lib.recordRoutineRunOutcome(OTHER, first, { status: "completed" })
+    const expected = mode === "success" ? "started" : "failed"
+    assert.equal((await runRow(runId)).status, expected)
+    if (mode === "newer") {
+      assert.notEqual((await row(id)).lastRunId, runId)
+      assert.equal((await row(id)).lastStatus, "started")
+    } else assert.equal((await row(id)).lastStatus, expected)
+    if (mode === "success") {
+      await lib.closeStoppedRoutineRuns(
+        new Date(Date.now() + policy.ROUTINE_RUN_MAX_MS + 60000),
+        stuckDeps(() => false).deps
+      )
+      assert.equal((await row(id)).lastStatus, "failed")
+    }
+    await db
+      .update(schema.routines)
+      .set({ nextRunAt: second })
+      .where(eq(schema.routines.id, id))
+    const count = posts.length
+    await lib.dispatchDueRoutines(second, 1, deps)
+    assert.equal(posts.length, count)
+    assert.equal((await runRow(runId)).status, "failed")
+    await park(id)
+  }
+})
+
+test("unrelated reports in the same chat cannot settle a stopped run", async () => {
+  const { recordActivity } = await import("../lib/notify")
+  const { id, due } = await dueRoutine(
+    STUCK,
+    "bot_stuck",
+    "stopped_unrelated",
+    60000
+  )
+  await lib.runRoutine(await row(id), due, fakeDeps().deps)
+  await park(id)
+  const runId = policy.routineRunMessageId(id, due)
+  const event = {
+    userId: STUCK,
+    kind: "work_finished" as const,
+    title: "Finished",
+    chatId: "chat_stuck",
+  }
+  await recordActivity({ ...event, dedupeKey: "turn:manual:1" })
+  await recordActivity({
+    ...event,
+    routineRunId: policy.routineRunMessageId("other", due),
+    dedupeKey: "turn:other:1",
+  })
+  await recordActivity({
+    ...event,
+    userId: OTHER,
+    routineRunId: runId,
+    dedupeKey: "turn:foreign:1",
+  })
+  await recordActivity({
+    ...event,
+    chatId: "chat_other",
+    routineRunId: runId,
+    dedupeKey: "turn:elsewhere:1",
+  })
+  const result = await lib.closeStoppedRoutineRuns(
+    later(policy.ROUTINE_RUN_START_GRACE_MS + 60000),
+    stuckDeps(() => false).deps
+  )
+  assert.equal(result.settled, 0)
+  assert.equal(result.stopped, 1)
+  assert.equal((await row(id)).lastStatus, "failed")
+  assert.equal((await runRow(runId)).status, "failed")
+})
+
+test("exact reports recover the latest result while respecting history and approvals", async () => {
+  const { recordActivity } = await import("../lib/notify")
+  const { getActivity } = await import("../services/activity")
+  for (const mode of ["completed", "failed", "pending", "history"]) {
+    const { id, due } = await dueRoutine(
+      STUCK,
+      "bot_stuck",
+      "exact_" + mode,
+      60000
+    )
+    await lib.runRoutine(await row(id), due, fakeDeps().deps)
+    await park(id)
+    const runId = policy.routineRunMessageId(id, due)
+    const event = {
+      userId: STUCK,
+      chatId: "chat_stuck",
+      routineRunId: runId,
+      title: "Result",
+      dedupeKey: "turn:" + mode + ":1",
+      kind:
+        mode === "failed"
+          ? ("work_failed" as const)
+          : ("work_finished" as const),
+    }
+    await db.insert(schema.activityEvents).values({
+      ...event,
+      kind: "question_asked",
+      dedupeKey: "turn:" + mode + ":0",
+      createdAt: later(20),
+    })
+    await recordActivity(event)
+    await recordActivity(event)
+    await db
+      .update(schema.activityEvents)
+      .set({ createdAt: later(50) })
+      .where(eq(schema.activityEvents.dedupeKey, event.dedupeKey))
+    assert.equal((await activityFor(event.dedupeKey)).length, 1)
+    if (mode === "history")
+      await db
+        .update(schema.routineRuns)
+        .set({ status: "failed", detail: "Original" })
+        .where(eq(schema.routineRuns.id, runId))
+    if (mode === "pending")
+      await db.insert(schema.approvals).values({
+        userId: STUCK,
+        botId: "bot_stuck",
+        chatId: "chat_stuck",
+        toolkit: "gmail",
+        toolSlug: "GMAIL_SEND_EMAIL",
+        accountId: "mail",
+        arguments: {},
+        summary: "Send",
+        originMessageId: runId,
+        expiresAt: later(86400000),
+      })
+    await lib.closeStoppedRoutineRuns(
+      later(policy.ROUTINE_RUN_START_GRACE_MS + 60000),
+      stuckDeps(() => false).deps
+    )
+    const expected =
+      mode === "pending" ? "blocked" : mode === "history" ? "failed" : mode
+    assert.equal((await row(id)).lastStatus, expected)
+    assert.equal((await runRow(runId)).status, expected)
+    if (mode === "history") assert.equal((await row(id)).lastError, "Original")
+    assert.equal((await activityFor(runId + ":failed")).length, 0)
+  }
+  assert.ok(
+    (await getActivity(STUCK)).events.every(
+      (event) => !("routineRunId" in event)
+    )
+  )
+})
+
+test("one bounded query returns each routine's own history even beneath 500 newer runs", async () => {
+  const userId = "history_owner"
+  const service = await import("../services/routines")
+  const seed = async (id: string, botId: string) => {
+    await db.insert(schema.routines).values({
+      id,
+      userId,
+      botId,
+      chatId: "history_chat",
+      title: id,
+      prompt: "Check",
+      timezone: "UTC",
+      schedule: { kind: "interval", hours: 4 },
+    })
+  }
+  await db.insert(schema.chats).values({ id: "history_chat", userId })
+  await db
+    .insert(schema.bots)
+    .values(
+      ["quiet", "busy"].map((id) => ({ id, userId, name: id, job: "Helper" }))
+    )
+  await seed("slow", "quiet")
+  await seed("fast", "busy")
+  const runs = (routineId: string, count: number, base: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: routineId + "_" + i,
+      routineId,
+      userId,
+      scheduledAt: new Date(base + Math.floor(i / 2) * 1000),
+      status: i % 2 ? ("completed" as const) : ("failed" as const),
+      detail: "result " + i,
+      spent: i * 5,
+      spentKeys: ["internal"],
+    }))
+  await db
+    .insert(schema.routineRuns)
+    .values([
+      ...runs("slow", 6, 1000),
+      ...runs("fast", 500, 100000),
+      { ...runs("slow", 1, 9999999)[0], userId: OTHER, id: "foreign_history" },
+    ])
+  async function measured() {
+    const client = await database.pool.connect()
+    const original = client.query
+    let count = 0
+    client.query = new Proxy(original, {
+      apply(target, self, args) {
+        count++
+        return Reflect.apply(target, self, args)
+      },
+    })
+    client.release()
+    try {
+      const rows = await lib.recentRoutineRuns(userId)
+      assert.equal(count, 1)
+      return rows
+    } finally {
+      client.query = original
+    }
+  }
+  const initial = await measured()
+  const detail = await lib.listRoutineRuns(userId, "slow")
+  assert.deepEqual(initial.get("slow"), detail.slice(0, 5))
+  assert.deepEqual(
+    detail.map((r) => r.id),
+    ["slow_5", "slow_4", "slow_3", "slow_2", "slow_1", "slow_0"]
+  )
+  assert.deepEqual(detail[0], {
+    id: "slow_5",
+    scheduledAt: new Date(3000),
+    status: "completed",
+    detail: "result 5",
+    spent: 25,
+  })
+  assert.equal(initial.get("fast")?.length, 5)
+  for (let i = 0; i < 15; i++) await seed("empty_" + i, "quiet")
+  assert.deepEqual(await measured(), initial)
+  const filtered = await service.listRoutines(userId, "quiet")
+  assert.equal(filtered.length, 16)
+  assert.deepEqual(
+    filtered.find((r) => r.id === "slow")?.recentRuns,
+    detail.slice(0, 5)
+  )
+  assert.deepEqual(filtered.find((r) => r.id === "empty_0")?.recentRuns, [])
+  assert.equal((await lib.listRoutineRuns(userId, "fast", 200)).length, 50)
+  assert.deepEqual(
+    (await lib.recentRoutineRuns(userId, { perRoutine: 1 })).get("slow"),
+    detail.slice(0, 1)
+  )
+  assert.equal((await lib.recentRoutineRuns("empty_account")).size, 0)
 })

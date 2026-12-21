@@ -11,6 +11,7 @@ import { openMessage, sealInputRecord } from "../lib/chat-content-seal"
 import {
   eraseChatSession,
   triggerErasureSteps,
+  verifiedErasure,
 } from "../lib/trigger-session-erasure"
 
 const secret = process.env.TRIGGER_SECRET_KEY ?? ""
@@ -150,7 +151,7 @@ const session = await sessions.retrieve(chatId)
 check("the session is closed", session.closedAt !== null)
 check(
   "metadata and tags hold only the erasure marker",
-  JSON.stringify(session.tags) === '["erased"]' &&
+  verifiedErasure(session) &&
     typeof session.metadata?.erasedAt === "string" &&
     Object.keys(session.metadata ?? {}).length === 1
 )

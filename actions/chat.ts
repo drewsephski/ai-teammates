@@ -4,6 +4,7 @@ import { auth, currentUser } from "@clerk/nextjs/server"
 import type { ChatStartSessionParams } from "@trigger.dev/sdk/ai"
 import { revalidatePath } from "next/cache"
 
+import { requestIdSchema } from "@/services/bots"
 import type { GroupChatInsert } from "@/db/schema"
 import { COMPUTER_CONTROL_INTERRUPTED } from "@/lib/computer-control-policy"
 import { createDesktopTicket } from "@/lib/desktop-ticket"
@@ -146,9 +147,16 @@ export async function pauseDesktop(chatId: string) {
   })
 }
 
-export async function createGroupChat(values: GroupChatInsert) {
+export async function createGroupChat(
+  values: GroupChatInsert,
+  requestId: string
+) {
   const { userId } = await caller()
-  const chat = await service.createGroupChat(userId, values)
+  const chat = await service.createGroupChat(
+    userId,
+    values,
+    requestIdSchema.parse(requestId)
+  )
   revalidatePath("/", "layout")
   return chat
 }

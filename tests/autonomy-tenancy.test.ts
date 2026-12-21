@@ -495,3 +495,102 @@ test("a background failure releases For You and keeps provider errors private", 
   assert.equal(stored.scan.stale, false)
   assert.doesNotMatch(JSON.stringify(stored), /sensitive provider details/)
 })
+
+test("first and later suggestion edits lock the owner before merging and roll back together", async () => {
+  const settings = schema.userSettings
+  const beforeB = await forYou.getForYou(B)
+  for (const existing of [false, true]) {
+    const userId = existing ? "prefs_existing" : "prefs_new"
+    if (existing)
+      await db.insert(settings).values({
+        userId,
+        memoryEnabled: false,
+        appPreferences: { notion: { proactive: false } },
+      })
+    const botId = "bot_" + userId
+    await db
+      .insert(schema.bots)
+      .values({ id: botId, userId, name: "Bot", job: "Help" })
+    for (const state of ["new", "dismissed"] as const)
+      await db.insert(schema.forYouItems).values({
+        id: userId + state,
+        userId,
+        botId,
+        state,
+        fingerprint: state,
+        title: "Reply",
+        reason: "Asked",
+        prompt: "Reply",
+        category: "reply",
+        urgency: "today",
+        score: 1,
+        toolkit: "gmail",
+        sourceId: state,
+        sourceQuote: "Reply",
+        sourceLabel: "Email",
+        expiresAt: new Date(Date.now() + 86400000),
+      })
+    const client = await database.pool.connect()
+    const query = client.query
+    const trace: string[] = []
+    let fail = false
+    client.query = new Proxy(query, {
+      apply(target, self, args) {
+        const sql = String(args[0]?.text ?? args[0]).toLowerCase()
+        if (sql.startsWith("delete") && fail) throw Error("card failure")
+        if (
+          sql.startsWith("insert") &&
+          sql.includes("on conflict") &&
+          sql.includes("do nothing")
+        )
+          trace.push("ensure")
+        else if (
+          sql.startsWith("select") &&
+          sql.includes("user_id") &&
+          sql.includes("for update")
+        )
+          trace.push("lock")
+        else if (
+          sql.startsWith("update") &&
+          sql.includes('where "user_settings"."user_id"')
+        )
+          trace.push("write")
+        else if (sql === "commit" || sql === "begin") trace.push(sql)
+        return Reflect.apply(target, self, args)
+      },
+    })
+    client.release()
+    const set = (app: string, enabled = false) =>
+      forYou.setAppSuggestions(userId, app, enabled)
+    try {
+      await Promise.all([set("gmail"), set("slack")])
+      const expected = ["begin", "ensure", "lock", "write", "commit"]
+      assert.deepEqual(trace, [...expected, ...expected])
+      const others = existing ? ["notion", "slack"] : ["slack"]
+      assert.deepEqual((await forYou.getForYou(userId)).hiddenApps, [
+        "gmail",
+        ...others,
+      ])
+      const items = await db
+        .select()
+        .from(schema.forYouItems)
+        .where(eq(schema.forYouItems.userId, userId))
+      assert.deepEqual(
+        items.map((i) => i.state),
+        ["dismissed"]
+      )
+      await set("gmail", true)
+      fail = true
+      await assert.rejects(set("drive"))
+      assert.deepEqual((await forYou.getForYou(userId)).hiddenApps, others)
+      const row = await db.query.userSettings.findFirst({
+        where: eq(settings.userId, userId),
+      })
+      assert.equal(row?.memoryEnabled, !existing)
+      assert.ok(!row?.appPreferences?.gmail)
+    } finally {
+      client.query = query
+    }
+  }
+  assert.deepEqual((await forYou.getForYou(B)).hiddenApps, beforeB.hiddenApps)
+})

@@ -1,5 +1,6 @@
 "use client"
 
+import { EmailSummary, useDraftBlocker } from "./approval-batch-review"
 import { useId, useRef, useState } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -43,10 +44,12 @@ export function emailStateLabel(state: string) {
 
 export function EmailDraftCard({
   draft,
+  batchId = null,
   state,
   onAction,
 }: {
   draft: EmailDraft
+  batchId?: string | null
   state: string
   onAction: (
     input: EmailDraftAction
@@ -57,24 +60,29 @@ export function EmailDraftCard({
   const [notice, setNotice] = useState("")
   const [showBcc, setShowBcc] = useState(!!draft.bcc)
   const lock = useRef(false)
-  const revision = useRef(draft.revision)
+  const [baseline, setBaseline] = useState(draft)
   const form = useForm<EmailContent>({
     resolver: zodResolver(emailContentSchema),
-    defaultValues: {
-      to: draft.to,
-      cc: draft.cc,
-      bcc: draft.bcc,
-      subject: draft.subject,
-      body: draft.body,
+    values: {
+      to: baseline.to,
+      cc: baseline.cc,
+      bcc: baseline.bcc,
+      subject: baseline.subject,
+      body: baseline.body,
     },
   })
+  const dirty = form.formState.isDirty
+  const changed = draft.revision > baseline.revision
+  if (changed && !dirty && !pending) setBaseline(draft)
+  const conflict = changed && dirty
+  useDraftBlocker(batchId, state === "pending" && (dirty || !!pending))
   const editable = state === "pending" && !pending
 
   async function act(
     action: EmailDraftAction["action"],
     content?: EmailContent
   ) {
-    if (lock.current) return
+    if (lock.current || !editable || (conflict && action !== "discard")) return
     lock.current = true
     setPending(action)
     setError("")
@@ -83,10 +91,10 @@ export function EmailDraftCard({
       const result = await onAction(
         action === "discard"
           ? { action }
-          : { action, revision: revision.current, content: content! }
+          : { action, revision: baseline.revision, content: content! }
       )
       if (result.draft) {
-        revision.current = result.draft.revision
+        setBaseline(result.draft)
         form.reset({
           to: result.draft.to,
           cc: result.draft.cc,
@@ -180,6 +188,19 @@ export function EmailDraftCard({
     )
   }
   const formId = useId()
+  if (state !== "pending")
+    return (
+      <section className="space-y-3 rounded-3xl bg-muted/60 p-5">
+        <EmailSummary draft={draft} />
+        <p role="status">{emailStateLabel(state)}</p>
+        {dirty && (
+          <details>
+            <summary>Your unsent edits</summary>
+            <EmailSummary draft={form.getValues()} />
+          </details>
+        )}
+      </section>
+    )
   return (
     <form
       aria-label="Email draft"
@@ -213,7 +234,7 @@ export function EmailDraftCard({
         )}
         {field("to", "To")}
         {draft.editable.includes("cc") && field("cc", "Cc")}
-        {showBcc && field("bcc", "Bcc")}
+        {(showBcc || !!baseline.bcc) && field("bcc", "Bcc")}
         {field("body", "Email body", true)}
       </FieldGroup>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
@@ -227,7 +248,7 @@ export function EmailDraftCard({
                 type="button"
                 variant="ghost"
                 size="sm"
-                disabled={!!pending}
+                disabled={!!pending || conflict}
                 onClick={() =>
                   void form.handleSubmit((value) => act("save", value))()
                 }
@@ -248,13 +269,35 @@ export function EmailDraftCard({
               type="submit"
               size="sm"
               className="rounded-full px-4"
-              disabled={!!pending}
+              disabled={!!pending || conflict}
             >
               {pending === "send" ? <Spinner /> : "Send"}
             </Button>
           </div>
         )}
       </div>
+      {conflict && (
+        <div role="alert">
+          This email changed elsewhere. Copy your edits before reloading.{" "}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setBaseline(draft)
+              form.reset({
+                to: draft.to,
+                cc: draft.cc,
+                bcc: draft.bcc,
+                subject: draft.subject,
+                body: draft.body,
+              })
+            }}
+          >
+            Reload saved email
+          </Button>
+        </div>
+      )}
       {error && (
         <p role="alert" className="mt-2 text-xs text-destructive">
           {error}

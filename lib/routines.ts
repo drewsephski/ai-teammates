@@ -11,7 +11,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  like,
   lte,
   ne,
   notInArray,
@@ -147,17 +146,7 @@ async function routineChat(
   chatId?: string
 ) {
   if (chatId) {
-    const [member] = await tx
-      .select({ chatId: chatMembers.chatId })
-      .from(chatMembers)
-      .innerJoin(chats, eq(chats.id, chatMembers.chatId))
-      .where(
-        and(
-          eq(chatMembers.chatId, chatId),
-          eq(chatMembers.botId, botId),
-          eq(chats.userId, userId)
-        )
-      )
+    const member = await routineMember(tx, userId, chatId, botId)
     if (!member) throw new Error("Chat not found")
     return chatId
   }
@@ -185,6 +174,28 @@ async function routineChat(
     .values({ chatId: id, botId })
     .onConflictDoNothing()
   return id
+}
+
+async function routineMember(
+  reader: Pick<typeof db, "select">,
+  userId: string,
+  chatId: string,
+  botId: string
+) {
+  const [member] = await reader
+    .select({ chatId: chatMembers.chatId })
+    .from(chatMembers)
+    .innerJoin(chats, eq(chats.id, chatMembers.chatId))
+    .innerJoin(bots, eq(bots.id, chatMembers.botId))
+    .where(
+      and(
+        eq(chatMembers.chatId, chatId),
+        eq(chatMembers.botId, botId),
+        eq(chats.userId, userId),
+        eq(bots.userId, userId)
+      )
+    )
+  return member
 }
 
 // Idempotent on requestId, so a retried form or tool call returns the same row
@@ -525,7 +536,9 @@ export async function recentRoutineRuns(
   options: { routineId?: string; perRoutine?: number } = {}
 ) {
   const perRoutine = options.perRoutine ?? 5
-  const rows = await db
+  // Bound each indexed scan before joining. A busy routine cannot crowd
+  // quieter routines out of the owner's Activity list.
+  const recent = db
     .select({
       id: routineRuns.id,
       routineId: routineRuns.routineId,
@@ -538,17 +551,34 @@ export async function recentRoutineRuns(
     .where(
       and(
         eq(routineRuns.userId, userId),
-        options.routineId
-          ? eq(routineRuns.routineId, options.routineId)
-          : undefined
+        eq(routineRuns.routineId, routines.id)
       )
     )
-    .orderBy(desc(routineRuns.scheduledAt))
-    .limit(options.routineId ? perRoutine : 500)
+    .orderBy(desc(routineRuns.scheduledAt), desc(routineRuns.id))
+    .limit(perRoutine)
+    .as("recent")
+  const rows = await db
+    .select({
+      id: recent.id,
+      routineId: recent.routineId,
+      scheduledAt: recent.scheduledAt,
+      status: recent.status,
+      detail: recent.detail,
+      spent: recent.spent,
+    })
+    .from(routines)
+    .innerJoinLateral(recent, sql`true`)
+    .where(
+      and(
+        eq(routines.userId, userId),
+        options.routineId ? eq(routines.id, options.routineId) : undefined
+      )
+    )
+    .orderBy(desc(recent.scheduledAt), desc(recent.id))
   const byRoutine = new Map<string, PublicRoutineRun[]>()
   for (const { routineId, ...run } of rows) {
     const list = byRoutine.get(routineId) ?? []
-    if (list.length < perRoutine) list.push(run)
+    list.push(run)
     byRoutine.set(routineId, list)
   }
   return byRoutine
@@ -607,10 +637,20 @@ export async function runRoutine(
       .where(
         and(
           eq(routines.id, routine.id),
-          reservedRunId ? eq(routines.lastRunId, messageId) : undefined
+          reservedRunId
+            ? and(
+                eq(routines.lastRunId, messageId),
+                eq(routines.lastStatus, "started")
+              )
+            : undefined
         )
       )
-    await saveRun({ routine, scheduledAt, runId: messageId }, "skipped", reason)
+    await saveRun(
+      { routine, scheduledAt, runId: messageId },
+      "skipped",
+      reason,
+      reservedRunId ? ["started"] : undefined
+    )
     await recordActivity(
       {
         userId: routine.userId,
@@ -637,6 +677,8 @@ export async function runRoutine(
   )
   if (question === null)
     return skip("This week is outside the scheduled series.")
+  if (!(await routineMember(db, routine.userId, routine.chatId, routine.botId)))
+    return skip("The assigned bot is no longer in this chat.")
   const reason = await deps.check(routine)
   if (reason) return skip(reason)
 
@@ -663,11 +705,12 @@ export async function runRoutine(
           )
         )
       )
-  await saveRun({ routine, scheduledAt, runId: messageId }, "started", null, [
-    "started",
-    "failed",
-    "skipped",
-  ])
+  if (!reservedRunId)
+    await saveRun({ routine, scheduledAt, runId: messageId }, "started", null, [
+      "started",
+      "failed",
+      "skipped",
+    ])
 
   try {
     await deps.post(
@@ -728,6 +771,27 @@ export async function runRoutine(
   return "started" as const
 }
 
+async function pendingRunApproval(
+  reader: Pick<typeof db, "select">,
+  userId: string,
+  runId: string
+) {
+  const [waiting] = await reader
+    .select({ id: approvals.id })
+    .from(approvals)
+    .where(
+      and(
+        eq(approvals.userId, userId),
+        eq(approvals.originMessageId, runId),
+        eq(approvals.state, "pending"),
+        gt(approvals.expiresAt, new Date())
+      )
+    )
+    .limit(1)
+
+  return !!waiting
+}
+
 // How a routine's run ended, reported by the turn that did the work (its
 // message ID is `routine_<id>_<scheduledAt>`). Only that owner's routine, and
 // only while that run is still the latest: a late report from an earlier run
@@ -749,19 +813,7 @@ export async function recordRoutineRunOutcome(
   // A partial approval decision now gets its own confirmation turn. It must
   // not mark the original scheduled task done while other requests still wait.
   if (outcome.status === "completed") {
-    const [waiting] = await db
-      .select({ id: approvals.id })
-      .from(approvals)
-      .where(
-        and(
-          eq(approvals.userId, userId),
-          eq(approvals.originMessageId, run.runId),
-          eq(approvals.state, "pending"),
-          gt(approvals.expiresAt, new Date())
-        )
-      )
-      .limit(1)
-    if (waiting)
+    if (await pendingRunApproval(db, userId, run.runId))
       outcome = { status: "blocked", detail: "Waiting for your approval" }
   }
   // The run's own row, even when a newer run has started since
@@ -850,31 +902,49 @@ export async function dispatchDueRoutines(
       if (!row || !row.nextRunAt) return undefined
       const dueAt = row.nextRunAt
       const plan = planDueRun(row, dueAt, now)
+      const runId = routineRunMessageId(row.id, dueAt)
+      const missed = plan.action === "missed"
+      const status = missed ? ("skipped" as const) : ("started" as const)
+      const detail = missed ? MISSED_RUN_ERROR : null
+      // A manual run can have already claimed this same timestamp. Never
+      // reopen its history or send the same occurrence a second time.
+      const [fresh] =
+        row.lastRunId === runId
+          ? []
+          : await tx
+              .insert(routineRuns)
+              .values({
+                id: runId,
+                routineId: row.id,
+                userId: row.userId,
+                scheduledAt: dueAt,
+                status,
+                detail,
+              })
+              .onConflictDoNothing({ target: routineRuns.id })
+              .returning({ id: routineRuns.id })
       await tx
         .update(routines)
         .set({
           nextRunAt: plan.next,
           enabled: plan.next !== null,
-          lastRunAt: dueAt,
-          lastRunId: routineRunMessageId(row.id, dueAt),
-          ...(plan.action === "missed" && {
-            lastStatus: "skipped" as const,
-            lastError: MISSED_RUN_ERROR,
+          ...(fresh && {
+            lastRunAt: dueAt,
+            lastRunId: runId,
+            lastStatus: status,
+            lastError: detail,
           }),
         })
         .where(eq(routines.id, row.id))
-      return { row, dueAt, action: plan.action }
+      return { row, dueAt, runId, missed, fresh }
     })
     if (!claimed) break
-    const { row, dueAt } = claimed
+    const { row, dueAt, runId } = claimed
+    if (!claimed.fresh) continue
+    let postAttempted = false
     try {
-      if (claimed.action === "missed") {
+      if (claimed.missed) {
         results.missed = (results.missed ?? 0) + 1
-        await saveRun(
-          { routine: row, scheduledAt: dueAt },
-          "skipped",
-          MISSED_RUN_ERROR
-        )
         // Quiet on purpose: after an outage this could be every routine
         await recordActivity({
           userId: row.userId,
@@ -886,11 +956,45 @@ export async function dispatchDueRoutines(
           dedupeKey: `${routineRunMessageId(row.id, dueAt)}:missed`,
         })
       } else {
-        results[await runRoutine(row, dueAt, deps)]++
+        const result = await runRoutine(
+          row,
+          dueAt,
+          {
+            ...deps,
+            post: (...args) => {
+              postAttempted = true
+              return deps.post(...args)
+            },
+          },
+          undefined,
+          runId
+        )
+        results[result]++
       }
     } catch (error) {
       results.failed++
       Sentry.captureException(error, { extra: { routineId: row.id } })
+      if (!claimed.missed && !postAttempted) {
+        const detail = "Couldn't start the run."
+        await db.transaction(async (tx) => {
+          await tx
+            .update(routines)
+            .set({ lastStatus: "failed", lastError: detail })
+            .where(
+              and(
+                eq(routines.id, row.id),
+                eq(routines.lastRunId, runId),
+                eq(routines.lastStatus, "started")
+              )
+            )
+          await tx
+            .update(routineRuns)
+            .set({ status: "failed", detail, updatedAt: new Date() })
+            .where(
+              and(eq(routineRuns.id, runId), eq(routineRuns.status, "started"))
+            )
+        })
+      }
     }
   }
   return results
@@ -1006,64 +1110,74 @@ export async function closeStoppedRoutineRuns(
         latestRunIdentity(messageId, scheduledAt),
         eq(routines.lastStatus, "started")
       )
-      // The turn reported (and notified) but its outcome write was lost:
-      // take the outcome from that report, and don't notify again
-      const [report] = await db
-        .select({ kind: activityEvents.kind })
-        .from(activityEvents)
-        .where(
-          and(
-            eq(activityEvents.userId, routine.userId),
-            eq(activityEvents.chatId, routine.chatId),
-            inArray(activityEvents.kind, [
-              "work_finished",
-              "work_failed",
-              "question_asked",
-            ]),
-            like(activityEvents.dedupeKey, "turn:%"),
-            gte(activityEvents.createdAt, startedAt)
-          )
-        )
-        .orderBy(asc(activityEvents.createdAt))
-        .limit(1)
-      const reported =
-        parseRoutineRunMessageId(messageId) &&
-        report &&
-        reportedRoutineStatus(report.kind)
-      if (reported) {
-        const settled = await db
-          .update(routines)
-          .set({
-            lastStatus: reported,
-            lastError: routineOutcomeError({ status: reported }),
-          })
+      // The turn may have committed its history but lost the summary, or
+      // only its activity. Reconcile both rows under the same locks.
+      const resolution = await db.transaction(async (tx) => {
+        const [active] = await tx
+          .select({ id: routines.id })
+          .from(routines)
           .where(stillStarted)
-          .returning({ id: routines.id })
-        if (settled.length) {
-          result.settled++
-          await saveRun(
-            { routine, scheduledAt, runId: messageId },
-            reported,
-            routineOutcomeError({ status: reported }),
-            ["started"]
-          )
+          .for("update")
+        if (!active) return
+        const ownsRun = and(
+          eq(routineRuns.id, messageId),
+          eq(routineRuns.userId, routine.userId),
+          eq(routineRuns.routineId, routine.id)
+        )
+        const [history] = await tx
+          .select({ status: routineRuns.status, detail: routineRuns.detail })
+          .from(routineRuns)
+          .where(ownsRun)
+          .for("update")
+        let status: RunStatus | undefined =
+          history?.status === "started" ? undefined : history?.status
+        let detail = history?.detail ?? null
+        if (!status && parseRoutineRunMessageId(messageId)) {
+          const [report] = await tx
+            .select({ kind: activityEvents.kind })
+            .from(activityEvents)
+            .where(
+              and(
+                eq(activityEvents.userId, routine.userId),
+                eq(activityEvents.chatId, routine.chatId),
+                eq(activityEvents.routineRunId, messageId),
+                inArray(activityEvents.kind, [
+                  "work_finished",
+                  "work_failed",
+                  "question_asked",
+                ]),
+                gte(activityEvents.createdAt, startedAt)
+              )
+            )
+            .orderBy(desc(activityEvents.createdAt), desc(activityEvents.id))
+            .limit(1)
+          status = report && reportedRoutineStatus(report.kind)
+          if (
+            status === "completed" &&
+            (await pendingRunApproval(tx, routine.userId, messageId))
+          ) {
+            status = "blocked"
+            detail = "Waiting for your approval"
+          } else if (status) detail = routineOutcomeError({ status })
         }
-        continue
-      }
-
-      const stopped = await db
-        .update(routines)
-        .set({ lastStatus: "failed", lastError: STOPPED_RUN_ERROR })
-        .where(stillStarted)
-        .returning({ id: routines.id })
-      if (!stopped.length) continue
-      result.stopped++
-      await saveRun(
-        { routine, scheduledAt, runId: messageId },
-        "failed",
-        STOPPED_RUN_ERROR,
-        ["started"]
-      )
+        const result = status ? "settled" : "stopped"
+        if (!status) {
+          status = "failed"
+          detail = STOPPED_RUN_ERROR
+        }
+        await tx
+          .update(routines)
+          .set({ lastStatus: status, lastError: detail })
+          .where(stillStarted)
+        await tx
+          .update(routineRuns)
+          .set({ status, detail, updatedAt: new Date() })
+          .where(and(ownsRun, eq(routineRuns.status, "started")))
+        return result
+      })
+      if (!resolution) continue
+      result[resolution]++
+      if (resolution === "settled") continue
       const title = `${routine.title} didn't finish`
       await recordActivity(
         {

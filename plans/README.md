@@ -1,6 +1,62 @@
 # Implementation plans
 
-## Current implementation queue · 2026-12-20
+## Current implementation queue · 2026-12-21
+
+All 14 plans were implemented locally on main in priority order, starting at `60b0698`. Each plan passed its focused tests, full offline suite, type check, lint, formatting and diff check before the next plan began. The final run passed **1,489 tests**. A separate local Node 24 production build with CI placeholders passed for Next.js and the custom server. Release preparation included a separate, scoped production schema push for 029. PostgreSQL confirmed the nullable column and valid index, and a second scoped preview found no remaining changes.
+
+| Plan | Finding | Work | Priority | Effort | Change risk | Requires | Status |
+|---|---|---|---|---|---|---|---|
+| [020](020-review-batch-email-edits.md) | #1 | Approve only the email revisions reviewed on the web | P1 | M | MED | — | DONE |
+| [021](021-verify-session-erasure.md) | #2 | Require transcript verification before marking erasure complete | P1 | M | MED | — | DONE |
+| [022](022-keep-routine-bot-identity.md) | #3 | Keep group routines bound to their assigned bot | P1 | M | MED | — | DONE |
+| [023](023-serialize-suggestion-preferences.md) | #4 | Preserve concurrent For You app opt-outs | P1 | S | MED | — | DONE |
+| [024](024-patch-desktop-websocket.md) | #5 | Update the desktop gateway’s direct ws dependency | P1 | S | LOW | — | DONE |
+| [025](025-reset-timed-run-status.md) | #6 | Start each timed routine with its own status | P1 | S | MED | — | DONE |
+| [026](026-count-paid-computer-steps.md) | #7 | Stop paid computer continuations when computer time is spent | P1 | S | LOW | — | DONE |
+| [027](027-confirm-stop-before-erasure.md) | #8 | Confirm the active turn stopped before trimming a session | P1 | M | MED | 021 | DONE |
+| [028](028-report-interrupted-work.md) | #9 | Report interrupted work accurately in routine history and notifications | P1 | M | MED | — | DONE |
+| [029](029-match-recovery-to-routine-run.md) | #10 | Use the exact routine run when recovering a stopped task | P1 | M | MED | 025, 028 | DONE |
+| [030](030-retry-web-group-create.md) | #11 | Reuse the web group request ID after a lost response | P2 | S | LOW | — | DONE |
+| [031](031-discard-stale-sidebar-order.md) | #12 | Discard obsolete sidebar ordering after a server refresh | P2 | S | LOW | — | DONE |
+| [032](032-bound-history-per-routine.md) | #13 | Fetch recent history independently for each routine | P2 | S | LOW | — | DONE |
+| [033](033-batch-email-status-polling.md) | #14 | Share email approval refreshes across a reply | P2 | M | MED | 020 | DONE |
+
+S means hours and M means about one day including regression tests. Risk measures the chance of a regression from the proposed change. Confidence in the underlying findings is high. The estimates exclude external release QA.
+
+### Dependencies and shared files
+
+| Order | Reason |
+|---|---|
+| 020 → 033 | Establish what an approved email revision means before changing status polling. Refreshes must preserve unsaved edits and show the actual submitted content. |
+| 021 → 027 | Establish verified completion and retry eligibility before tightening cancellation. Both plans edit the erasure coordinator and its fakes. |
+| 025 + 028 → 029 | Recovery needs a fresh status for each claim and truthful end-of-turn reports. Plan 029 ties them together using the originating run ID. |
+
+Keep the other plans in priority order. Coordinate 022, 025, 029 and 032 in `lib/routines.ts`, and 022, 026, 028 and 029 in `trigger/chat.ts`. Plans 020, 030 and 033 share the tenancy test file. Preserve earlier edits when a shared file has moved since the baseline. These overlaps do not require combining plans.
+
+### Execution and release tracking
+
+- Start with the drift check in each file. Compare current behavior, including uncommitted changes, against the recorded excerpts. Stop on a conflicting change or an invalid assumption. Never reset another session’s edits.
+- Update the individual execution record and the matching row only. Use TODO, IN PROGRESS, DONE, BLOCKED with a reason, or REJECTED with a reason. DONE means the local gates passed. Record external checks and release status separately.
+- No plan authorizes a branch, commit, push, external issue, paid call, database push or deployment. A main push releases Railway. Trigger.dev runs separately and requires its own authorized deployment for worker and shared runtime changes.
+- Plan 029 adds a nullable `activity_events.routine_run_id` column and an index. The authorized `pnpm db:push` for this release filtered both schema and introspection to `activity_events`. It left unrelated defaults and primary keys untouched. No migrations or backfills. No other plan calls for a schema change.
+- Plan 021 checks the response of the final [session update](https://trigger.dev/docs/management/sessions/update) and fails closed. Verify post-close writes against the live provider before relying on that marker. Plan 023 has single-connection PGlite coverage only.
+- Plan 024 resolves direct `ws` to 8.23.4. The production audit still flags 8.17.1 through Trigger.dev's socket.io-client dependency. See the plan for advisory IDs.
+- The local suite excludes signed-in UI checks, hosted CI, live provider calls and independent PostgreSQL contention tests. The offline suite emitted React `act` warnings for ScrollArea and lazy loading in the tool-card test.
+
+### Audit evidence and limits
+
+At `60b0698`, type checking, scoped ESLint and all 1,452 offline tests passed. Additional offline checks reproduced the approval display mismatch (020), skipped verification on retry (021), stale run summary (025), false recovery from unrelated activity (029), repeated sidebar order (031) and truncated per-routine history (032). The email check used a fake API. The session check used an injected provider. PGlite does not establish contention between independent PostgreSQL connections.
+
+The other findings are based on code and contract review. The [ws advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) was matched to the root lockfile resolution and desktop gateway imports. No live attacks, hosted settings checks, real email, provider erasure, signed-in device tests or production build were part of this planning pass. The mobile checkout was outside the full audit.
+
+### Considered and rejected or deferred
+
+- Keep the original 001–019 records below. Plan 014 protects keyed retries. Plan 030 supplies the missing web key. Plan 008 remains deferred. No historical handoff was superseded.
+- A skipped erasure check does not establish retained provider content. A redundant continuation does not establish excess sandbox use. Neither plan assumes those outcomes.
+- Broad dependency upgrades, changing independent pin semantics, increasing the global history cap and matching stopped runs by time alone are excluded. Each would leave unnecessary risk or fail the regression.
+- Answering routine questions in context, expanded history browsing and Markdown export for Docs remain unselected product options.
+
+## Completed implementation queue · 2026-12-20
 
 All eleven plans are implemented and verified locally in order. The final checkout passed typechecking and all 1,448 offline tests, up from 1,408 at the audit baseline. ESLint and Prettier passed for all 28 changed TypeScript files. Each plan records its focused checks and full-suite result.
 

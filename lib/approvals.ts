@@ -8,6 +8,7 @@ import {
   gt,
   gte,
   inArray,
+  isNull,
   lt,
   sql,
 } from "drizzle-orm"
@@ -34,6 +35,7 @@ import {
 import {
   EMAIL_CHANGED_ERROR,
   editEmailDraft,
+  publicEmailDraft,
   type EmailContent,
 } from "@/lib/email-draft"
 import { postChatMessage } from "@/lib/chat-dispatch"
@@ -656,13 +658,69 @@ async function batchItems(userId: string, batchId: string) {
     .orderBy(approvals.createdAt)
 }
 
+function waitingInBatch(userId: string, batchId: string) {
+  return and(
+    eq(approvals.userId, userId),
+    eq(approvals.batchId, batchId),
+    eq(approvals.state, "pending"),
+    gt(approvals.expiresAt, new Date())
+  )
+}
+
+// Only the subscribed rows need draft parsing. The independent count also
+// includes pending requests outside the mounted cards.
+export async function approvalBatchStatus(
+  userId: string,
+  batchId: string | null,
+  ids: string[]
+) {
+  await expireApprovals(userId)
+  const rows = await db
+    .select({
+      id: approvals.id,
+      state: approvals.state,
+      arguments: approvals.arguments,
+      batchPending: batchId
+        ? db.$count(approvals, waitingInBatch(userId, batchId))
+        : sql<number>`0`,
+    })
+    .from(approvals)
+    .where(
+      and(
+        eq(approvals.userId, userId),
+        batchId ? eq(approvals.batchId, batchId) : isNull(approvals.batchId),
+        inArray(approvals.id, ids)
+      )
+    )
+  return rows.map((row) => ({
+    id: row.id,
+    state: row.state,
+    batchPending: row.batchPending,
+    revision: publicEmailDraft(row.arguments)?.revision ?? null,
+  }))
+}
+
 // How many of a reply's requests are still waiting, for its cards
 export async function pendingInBatch(userId: string, batchId: string | null) {
   if (!batchId) return 0
+  return db.$count(approvals, waitingInBatch(userId, batchId))
+}
+
+export async function reviewBatch(userId: string, batchId: string) {
+  const rows = await batchItems(userId, batchId)
   const now = Date.now()
-  return (await batchItems(userId, batchId)).filter(
-    (item) => item.state === "pending" && item.expiresAt.getTime() > now
-  ).length
+  return rows
+    .filter((row) => row.state === "pending" && row.expiresAt.getTime() > now)
+    .map((row) => ({
+      id: row.id,
+      summary: row.summary,
+      emailDraft: publicEmailDraft(row.arguments),
+    }))
+}
+
+export type BatchReview = {
+  mode: "reviewed"
+  items: { id: string; revision: number | null }[]
 }
 
 // Approve or decline everything still waiting from one reply. Each goes
@@ -673,13 +731,31 @@ export async function decideApprovalBatch(
   batchId: string,
   decision: "approve" | "deny",
   dispatch: ApprovalDispatch = postChatMessage,
-  run?: ApprovalRunner
+  run?: ApprovalRunner,
+  review?: BatchReview
 ) {
   await expireApprovals(userId)
   const waiting = (await batchItems(userId, batchId)).filter(
     (item) => item.state === "pending"
   )
+  if (review) {
+    const versions = new Map(
+      review.items.map((item) => [item.id, item.revision])
+    )
+    if (
+      versions.size !== review.items.length ||
+      waiting.length !== versions.size ||
+      waiting.some(
+        (item) =>
+          versions.get(item.id) !==
+          (publicEmailDraft(item.arguments)?.revision ?? null)
+      )
+    ) {
+      return { decided: 0, woke: false as const, refresh: true as const }
+    }
+  }
   if (!waiting.length) throw new Error("Approval not found")
+  let refresh = false
   let decided = 0
   const changed: Awaited<ReturnType<typeof recordApprovalDecision>>[] = []
   let wake: { woke: boolean; inputSeq?: number } = { woke: false }
@@ -690,12 +766,26 @@ export async function decideApprovalBatch(
           userId,
           item.id,
           decision,
-          undefined,
+          review && publicEmailDraft(item.arguments)
+            ? { expectedArguments: item.arguments, arguments: item.arguments }
+            : undefined,
           run
         )
         decided++
         changed.push(result)
       } catch (error) {
+        if (
+          review &&
+          error instanceof Error &&
+          [
+            EMAIL_CHANGED_ERROR,
+            APPROVAL_DECIDED_ERROR,
+            APPROVAL_EXPIRED_ERROR,
+          ].includes(error.message)
+        ) {
+          refresh = true
+          break
+        }
         // Decided on another device meanwhile: the rest still go through
         if (
           !(error instanceof Error) ||
@@ -728,6 +818,7 @@ export async function decideApprovalBatch(
   }
   return {
     decided,
+    ...(refresh && { refresh: true as const }),
     ...wake,
     ...(changed[0] && { chatId: changed[0].approval.chatId }),
   }

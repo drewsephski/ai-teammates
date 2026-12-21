@@ -62,6 +62,7 @@ export async function recordActivity(
     detail?: string
     botId?: string
     chatId?: string
+    routineRunId?: string
     dedupeKey?: string
   },
   push?: PushNotification

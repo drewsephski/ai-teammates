@@ -1,3 +1,4 @@
+import { z } from "zod"
 import {
   approvalBatchDecisionSchema,
   approvalDecisionSchema,
@@ -5,7 +6,10 @@ import {
   type ApprovalDecision,
   type ApprovalRuleRevoke,
 } from "@/db/schema"
-import { standingRuleAllowed } from "@/lib/approval-policy"
+import {
+  MAX_HELD_APPROVALS_PER_TURN,
+  standingRuleAllowed,
+} from "@/lib/approval-policy"
 import {
   emailDraftActionSchema,
   editEmailDraft,
@@ -102,21 +106,59 @@ export async function decideApproval(
   }
 }
 
+const batchKey = z.string().min(1).max(256)
+const reviewSchema = z.object({
+  mode: z.literal("reviewed"),
+  items: z
+    .array(
+      z.object({
+        id: batchKey,
+        revision: z.number().int().nonnegative().nullable(),
+      })
+    )
+    .min(1)
+    .max(100)
+    .refine((items) => new Set(items.map((i) => i.id)).size === items.length),
+})
+
+const statusIds = z
+  .array(z.string().min(1).max(256))
+  .min(1)
+  .max(MAX_HELD_APPROVALS_PER_TURN)
+  .refine((ids) => new Set(ids).size === ids.length)
+export async function approvalBatchStatus(
+  userId: string,
+  batchId: string | null,
+  ids: string[]
+) {
+  return approvals.approvalBatchStatus(
+    userId,
+    batchKey.nullable().parse(batchId),
+    statusIds.parse(ids)
+  )
+}
+
+export async function reviewApprovalBatch(userId: string, batchId: string) {
+  return approvals.reviewBatch(userId, batchKey.parse(batchId))
+}
+
 // Approve or decline every request still waiting from one reply. The bot
 // gets one combined confirmation.
 export async function decideApprovalBatch(
   userId: string,
   batchId: string,
   input: { decision: "approve" | "deny" },
-  run: approvals.ApprovalRunner = runApprovedCall
+  run: approvals.ApprovalRunner = runApprovedCall,
+  review?: approvals.BatchReview
 ) {
   const { decision } = approvalBatchDecisionSchema.parse(input)
   return approvals.decideApprovalBatch(
     userId,
-    batchId,
+    review ? batchKey.parse(batchId) : batchId,
     decision,
     undefined,
-    run
+    run,
+    review ? reviewSchema.parse(review) : undefined
   )
 }
 

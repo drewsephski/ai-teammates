@@ -596,3 +596,92 @@ test("approve all runs each waiting request once and wakes the bot once", async 
     { message: "Approval not found" }
   )
 })
+
+test("reviewed batches reject drift before or during execution", async () => {
+  const batchId = "reviewed-mail"
+  const staged = () =>
+    lib.requestApproval({
+      userId: A,
+      botId: "bot_x",
+      chatId: "chat_x",
+      toolkit: "gmail",
+      toolSlug: emailTool.slug,
+      accountId: "acct_gmail",
+      arguments: stageEmailDraft(emailTool, emailInput)!,
+      summary: "Draft",
+      batchId,
+    })
+  const first = await heldEmail(undefined, batchId)
+  const mail = await staged()
+  const review = async () => ({
+    mode: "reviewed" as const,
+    items: (await lib.reviewBatch(A, batchId)).map((item) => ({
+      id: item.id,
+      revision: item.emailDraft?.revision ?? null,
+    })),
+  })
+  const initial = await review()
+  const draft = publicEmailDraft(mail.arguments)!
+  await lib.saveEmailDraft(A, mail.id, 0, {
+    ...draft,
+    to: "changed@example.com",
+  })
+  const calls: string[] = []
+  const decide = (proof: Awaited<ReturnType<typeof review>>) =>
+    lib.decideApprovalBatch(
+      A,
+      batchId,
+      "approve",
+      dispatch,
+      async (item) => {
+        calls.push(item.id)
+        if (item.id === first.id)
+          await lib.saveEmailDraft(A, mail.id, 1, {
+            ...draft,
+            body: "New revision",
+          })
+        return undefined
+      },
+      proof
+    )
+  assert.equal((await decide(initial)).decided, 0)
+  const current = await review()
+  const extra = await staged()
+  assert.equal((await decide(current)).decided, 0)
+  assert.deepEqual(calls, [])
+  const before = posted.length
+  const partial = await decide(await review())
+  assert.equal(partial.decided, 1)
+  assert.equal(partial.refresh, true)
+  assert.equal(posted.length, before + 1)
+  assert.equal(await state(mail.id), "pending")
+  assert.equal(await state(extra.id), "pending")
+  assert.equal((await decide(await review())).decided, 2)
+  assert.deepEqual(calls, [first.id, mail.id, extra.id])
+  const expired = await staged()
+  await staged()
+  const old = await review()
+  await db
+    .update(schema.approvals)
+    .set({ expiresAt: new Date(0) })
+    .where(eq(schema.approvals.id, expired.id))
+  assert.equal((await decide(old)).decided, 0)
+  assert.equal(calls.length, 3)
+})
+
+test("batch count includes only live pending requests of this owner", async () => {
+  const batch = "count-batch"
+  const expired = await heldEmail(undefined, batch)
+  await heldEmail(undefined, batch)
+  await db
+    .update(schema.approvals)
+    .set({ expiresAt: new Date(0) })
+    .where(eq(schema.approvals.id, expired.id))
+  assert.equal(await lib.pendingInBatch(A, batch), 1)
+  assert.equal(
+    await lib.pendingInBatch(A, batch),
+    (await lib.reviewBatch(A, batch)).length
+  )
+  assert.equal(await lib.pendingInBatch(A, null), 0)
+  assert.equal(await lib.pendingInBatch("someone_else", batch), 0)
+})

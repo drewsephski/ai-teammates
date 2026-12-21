@@ -96,3 +96,27 @@ test("queued and uncertain sends never claim Sent or offer a duplicate send", ()
   )
   assert.match(view.getByRole("status").textContent!, /not confirmed/)
 })
+
+test("remote revision keeps unsaved content separate from Sent", async () => {
+  const props = {
+    draft,
+    state: "pending",
+    onAction: async () => ({ woke: false }),
+  }
+  const view = render(<EmailDraftCard {...props} />)
+  fireEvent.change(view.getByLabelText("Email body"), {
+    target: { value: "Local unsent" },
+  })
+  const remote = {
+    ...draft,
+    revision: draft.revision + 1,
+    body: "Actually sent",
+  }
+  view.rerender(<EmailDraftCard {...props} draft={remote} />)
+  assert.ok(view.getByText(/changed elsewhere/))
+  assert.ok(view.getByDisplayValue("Local unsent"))
+  view.rerender(<EmailDraftCard {...props} draft={remote} state="executed" />)
+  assert.ok(view.getByText("Sent"))
+  assert.ok(view.getByText("Actually sent"))
+  assert.ok(view.getByText("Local unsent").closest("details"))
+})

@@ -761,3 +761,33 @@ test("approval resumption settles its exact event root only after pending reques
   await lib.recordRoutineRunOutcome(OWNER, root, { status: "completed" })
   assert.equal((await routineRow(f.routine.id)).lastStatus, "completed")
 })
+
+test("event recovery never infers completion even from a linked activity", async () => {
+  const f = await deliveryFixture("no_inference")
+  await lib.dispatchRoutineEvent(f.event, f.deps, f.triggers)
+  const runId = f.posts[0].id
+  await db.insert(schema.activityEvents).values({
+    userId: OWNER,
+    chatId: f.routine.chatId,
+    routineRunId: runId,
+    title: "Done",
+    kind: "work_finished",
+    dedupeKey: "turn:event_linked:0",
+  })
+  await lib.closeStoppedRoutineRuns(new Date(Date.now() + 86400000), {
+    chatRunLive: async () => false,
+  })
+  assert.equal((await routineRow(f.routine.id)).lastStatus, "failed")
+})
+
+test("a removed bot leaves an event skipped and consumed", async () => {
+  const f = await deliveryFixture("removed_member")
+  await db
+    .delete(schema.chatMembers)
+    .where(eq(schema.chatMembers.botId, "bot_events"))
+  const dispatch = () => lib.dispatchRoutineEvent(f.event, f.deps, f.triggers)
+  assert.equal(await dispatch(), "skipped")
+  assert.equal(await dispatch(), "duplicate")
+  assert.equal(f.posts.length, 0)
+  assert.ok((await deliveryMarker(f.event.webhookId))?.runId)
+})

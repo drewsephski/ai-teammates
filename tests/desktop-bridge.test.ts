@@ -58,17 +58,27 @@ async function setup(
   return { viewer, providerSocket, serverViewer, upstream, bridge, closed }
 }
 
-test("bytes cross the bridge both ways", async () => {
-  const rig = await setup(async () => undefined)
-  const toProvider = once(rig.providerSocket, "message")
-  rig.viewer.send(Buffer.from("click"))
-  assert.equal(((await toProvider) as [Buffer])[0].toString(), "click")
-  const toViewer = once(rig.viewer, "message")
-  rig.providerSocket.send(Buffer.from("frame"))
-  assert.equal(((await toViewer) as [Buffer])[0].toString(), "frame")
-  rig.bridge.close()
-  await rig.closed
-})
+test(
+  "a ping gets a matching pong and bytes cross the bridge both ways",
+  { timeout: 10000 },
+  async (t) => {
+    const rig = await setup(async () => undefined)
+    t.after(async () => {
+      rig.bridge.close()
+      await rig.closed
+    })
+    const pong = once(rig.viewer, "pong")
+    const ping = Buffer.from("check")
+    rig.viewer.ping(ping)
+    assert.deepEqual((await pong)[0], ping)
+    const toProvider = once(rig.providerSocket, "message")
+    rig.viewer.send(Buffer.from("click"))
+    assert.equal(((await toProvider) as [Buffer])[0].toString(), "click")
+    const toViewer = once(rig.viewer, "message")
+    rig.providerSocket.send(Buffer.from("frame"))
+    assert.equal(((await toViewer) as [Buffer])[0].toString(), "frame")
+  }
+)
 
 const handshake = Buffer.from("RFB 003.008\n\x01\x01")
 const key = Buffer.from([4, 1, 0, 0, 0, 0, 0, 97])

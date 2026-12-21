@@ -645,23 +645,28 @@ export async function setAppSuggestions(
 ) {
   const slug = toolkitSlugSchema.parse(toolkit)
   await db.transaction(async (tx) => {
-    const row = await tx.query.userSettings.findFirst({
-      where: eq(userSettings.userId, userId),
-      columns: { appPreferences: true },
-    })
-    const preferences: AppPreferences = { ...row?.appPreferences }
+    // A missing row cannot be locked. Serialize first edits on the same
+    // owner key before reading the JSON object we are about to replace.
+    await tx
+      .insert(userSettings)
+      .values({ userId })
+      .onConflictDoNothing({ target: userSettings.userId })
+    const [row] = await tx
+      .select({ appPreferences: userSettings.appPreferences })
+      .from(userSettings)
+      .where(eq(userSettings.userId, userId))
+      .for("update")
+    if (!row) throw new Error("Settings not found")
+    const preferences: AppPreferences = { ...row.appPreferences }
     const next = { ...preferences[slug] }
     if (proactive) delete next.proactive
     else next.proactive = false
     if (Object.keys(next).length) preferences[slug] = next
     else delete preferences[slug]
     await tx
-      .insert(userSettings)
-      .values({ userId, appPreferences: preferences })
-      .onConflictDoUpdate({
-        target: userSettings.userId,
-        set: { appPreferences: preferences, updatedAt: new Date() },
-      })
+      .update(userSettings)
+      .set({ appPreferences: preferences, updatedAt: new Date() })
+      .where(eq(userSettings.userId, userId))
     if (!proactive)
       await tx
         .delete(forYouItems)

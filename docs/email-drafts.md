@@ -35,3 +35,10 @@ Release order: deploy Railway and the Trigger.dev worker together, then release
 the mobile client. The API and existing tool name are additive; older clients
 continue to show a generic approval card. Historical prose drafts are not
 converted into executable emails.
+
+Web bulk approval reviews every saved email and the other waiting requests
+together. Unsaved edits and saves in progress block approval across the reply.
+Save keeps the email pending. Discard declines it. A changed membership or
+revision requires fresh review. Decisions already completed stay in effect.
+When another device sends a draft, the card shows the submitted version and
+keeps any unsent local changes separate.

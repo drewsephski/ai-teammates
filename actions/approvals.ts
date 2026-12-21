@@ -50,14 +50,32 @@ export async function getApproval(approvalId: string) {
   }
 }
 
+export async function approvalBatchStatus(
+  batchId: string | null,
+  ids: string[]
+) {
+  return service.approvalBatchStatus(await signedIn(), batchId, ids)
+}
+
+export async function reviewApprovalBatch(batchId: string) {
+  return service.reviewApprovalBatch(await signedIn(), batchId)
+}
+
 // Every request still waiting from one reply
 export async function decideApprovalBatch(
   batchId: string,
-  decision: "approve" | "deny"
+  decision: "approve" | "deny",
+  items?: { id: string; revision: number | null }[]
 ) {
-  const result = await service.decideApprovalBatch(await signedIn(), batchId, {
-    decision,
-  })
+  const result = await service.decideApprovalBatch(
+    await signedIn(),
+    batchId,
+    { decision },
+    undefined,
+    decision === "approve"
+      ? { mode: "reviewed", items: items ?? [] }
+      : undefined
+  )
   // The sidebar shows the pending count
   revalidatePath("/", "layout")
   return result

@@ -617,3 +617,13 @@ export function unattendedOrigin(rawMessageId: string | undefined) {
   if (messageId.startsWith("task_")) return "task" as const
   return undefined
 }
+
+// Only an untargeted message may default to the first member.
+export function selectChatMember<T extends { id: string }>(
+  members: readonly T[],
+  botId?: string
+): T | undefined {
+  return botId === undefined
+    ? members[0]
+    : members.find((member) => member.id === botId)
+}

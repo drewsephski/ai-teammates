@@ -4,6 +4,7 @@ import test from "node:test"
 import { giftRoutineAvailability } from "../lib/gift-policy"
 import {
   assertRoutineCapacity,
+  selectChatMember,
   describeSchedule,
   lastSeriesDate,
   nextRunAt,
@@ -267,4 +268,17 @@ test("routine identity preserves timed IDs and exact event roots", async () => {
     `routine_event__${"a".repeat(32)}`,
   ])
     assert.equal(parseRoutineRunIdentity(invalid), undefined)
+})
+
+test("queued targets cannot fall back after a roster edit", () => {
+  const members = [{ id: "first" }, { id: "target" }]
+  assert.equal(selectChatMember(members), members[0])
+  assert.equal(selectChatMember(members, "target"), members[1])
+  assert.equal(selectChatMember(members, "first"), members[0])
+  assert.equal(selectChatMember([]), undefined)
+  assert.equal(selectChatMember(members, "unknown"), undefined)
+  const queued = members.pop()!
+  let calls = 0
+  if (selectChatMember(members, queued.id)) calls++
+  assert.equal(calls, 0)
 })

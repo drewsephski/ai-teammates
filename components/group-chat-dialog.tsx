@@ -1,7 +1,9 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { useAuth } from "@clerk/nextjs"
+import { groupCreateRequest } from "@/lib/group-create-request"
 import { useParams, useRouter } from "next/navigation"
 import { Trash2Icon } from "lucide-react"
 import { Controller, useForm } from "react-hook-form"
@@ -154,6 +156,8 @@ function GroupChatForm({
     },
   })
   const { isSubmitting } = form.formState
+  const [request] = useState(() => groupCreateRequest())
+  useEffect(() => request.dismiss, [request])
 
   const onSubmit = form.handleSubmit(async (values) => {
     try {
@@ -162,7 +166,8 @@ function GroupChatForm({
         toast.add({ type: "success", title: `${updated.name} is updated` })
         onSaved()
       } else {
-        const created = await createGroupChat(values)
+        const created = await request.submit(values, createGroupChat)
+        if (!created) return
         toast.add({ type: "success", title: `${created.name} is ready` })
         onSaved()
         router.push(`/chats/${created.id}`)
@@ -280,6 +285,7 @@ function GroupChatDialog({
   const open = controlledOpen ?? uncontrolledOpen
   const setOpen = onOpenChange ?? setUncontrolledOpen
 
+  const { userId } = useAuth()
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       {children && <DialogTrigger render={trigger}>{children}</DialogTrigger>}
@@ -294,7 +300,14 @@ function GroupChatDialog({
               : "Name the group and pick which bots are in it."}
           </DialogDescription>
         </DialogHeader>
-        <GroupChatForm chat={chat} bots={bots} onSaved={() => setOpen(false)} />
+        {open && (
+          <GroupChatForm
+            key={JSON.stringify([userId, chat?.id])}
+            chat={chat}
+            bots={bots}
+            onSaved={() => setOpen(false)}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )

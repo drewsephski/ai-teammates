@@ -1,12 +1,19 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useState } from "react"
+import { useApprovalBatchStatus } from "@/hooks/use-approval-batch-status"
 import { MonitorIcon, ShieldCheckIcon } from "lucide-react"
 
 import {
   approvalActionLabel,
   approvalPreviewSrc,
 } from "@/components/approval-text"
+import {
+  ApprovalBatchReview,
+  batchBlocked,
+  useBatchBlocked,
+  type BatchItems,
+} from "./approval-batch-review"
 import { EmailDraftCard } from "@/components/email-draft-card"
 import type { EmailDraft } from "@/lib/email-draft"
 import { Button } from "@/components/ui/button"
@@ -25,15 +32,18 @@ import type { ApprovalDecision } from "@/db/schema"
 // Loaded on demand: chat code that never shows an approval (and its tests)
 // shouldn't pull the server action module in
 const actions = () => import("@/actions/approvals")
+const readStatus = async (batchId: string | null, ids: string[]) =>
+  (await actions()).approvalBatchStatus(batchId, ids)
 type Actions = Pick<
   Awaited<ReturnType<typeof actions>>,
   "getApproval" | "decideApproval" | "actOnEmailDraft"
 > &
-  Partial<Pick<Awaited<ReturnType<typeof actions>>, "decideApprovalBatch">>
-
-// Told to every card when a reply's requests were decided together, so the
-// others from that reply show their new state
-const BATCH_DECIDED = "krafty:approval-batch-decided"
+  Partial<
+    Pick<
+      Awaited<ReturnType<typeof actions>>,
+      "approvalBatchStatus" | "decideApprovalBatch" | "reviewApprovalBatch"
+    >
+  >
 
 type State =
   | "loading"
@@ -99,20 +109,51 @@ function ApprovalPreview({ src, alt }: { src: string; alt: string }) {
 // An external action a bot is holding for the owner. The card reads the
 // request's current state, so it stays right after a reload or a decision
 // made on another device.
-export function ApprovalCard({
-  approvalId,
-  summary,
-  toolkit,
-  api,
-  onResume,
-}: {
+type Props = {
   approvalId: string
   summary: string
   toolkit?: string
   /** Injected in tests; defaults to the approvals server actions. */
   api?: Actions
   onResume?: (inputSeq?: number) => void
-}) {
+}
+export function ApprovalCard(props: Props) {
+  return props.api ? (
+    <RequestCard key={props.approvalId} {...props} session="injected" />
+  ) : (
+    <Suspense fallback={<RequestCard {...props} session={null} />}>
+      <SessionRequest {...props} />
+    </Suspense>
+  )
+}
+
+// The public demo supplies an isolated API and needs no signed-in session.
+const SessionRequest = lazy(async () => {
+  const { useAuth } = await import("@clerk/nextjs")
+  return {
+    default: function SignedInRequest(props: Props) {
+      const { sessionId, isLoaded } = useAuth()
+      if (!isLoaded) return <RequestCard {...props} session={null} />
+      if (!sessionId) return null
+      return (
+        <RequestCard
+          key={JSON.stringify([sessionId, props.approvalId])}
+          {...props}
+          session={sessionId}
+        />
+      )
+    },
+  }
+})
+
+function RequestCard({
+  approvalId,
+  summary,
+  toolkit,
+  api,
+  onResume,
+  session,
+}: Props & { session: string | null }) {
   const load = useCallback(
     () => (api ? Promise.resolve(api) : actions()),
     [api]
@@ -126,9 +167,11 @@ export function ApprovalCard({
     pending: 0,
   })
   const [batchBusy, setBatchBusy] = useState<"approve" | "deny">()
-  const [reloads, setReloads] = useState(0)
+  const [review, setReview] = useState<BatchItems>()
+  const blocked = useBatchBlocked(batch.id)
 
   useEffect(() => {
+    if (!session) return
     let current = true
     load()
       .then(({ getApproval }) => getApproval(approvalId))
@@ -153,26 +196,104 @@ export function ApprovalCard({
     return () => {
       current = false
     }
-  }, [approvalId, load, reloads])
+  }, [approvalId, load, session])
 
-  // Another card from this reply decided them all: show the new state
-  useEffect(() => {
-    if (!batch.id) return
-    const onDecided = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === batch.id)
-        setReloads((count) => count + 1)
-    }
-    window.addEventListener(BATCH_DECIDED, onDecided)
-    return () => window.removeEventListener(BATCH_DECIDED, onDecided)
-  }, [batch.id])
+  const read = api ? api.approvalBatchStatus : readStatus
+  const poll =
+    !!emailDraft && ["pending", "approved", "running"].includes(state)
+  const beginChange = useApprovalBatchStatus({
+    client: api ?? actions,
+    session: session ?? "",
+    id: approvalId,
+    batchId: batch.id,
+    enabled: poll || (!!batch.id && state === "pending"),
+    poll,
+    read,
+    receive: async (status, current) => {
+      if (!status) {
+        setState("unavailable")
+        return
+      }
+      if (status.batchPending !== batch.pending)
+        setBatch({ id: batch.id, pending: status.batchPending })
+      if (
+        status.revision === (emailDraft?.revision ?? null) &&
+        status.state === state
+      )
+        return
+      // Never show a terminal label on the old body. Resolve both together.
+      if (
+        emailDraft &&
+        status.revision === emailDraft.revision &&
+        ["approved", "running"].includes(status.state)
+      ) {
+        setState(status.state)
+        return
+      }
+      if (emailDraft || status.revision !== null) {
+        const fresh = await (await load()).getApproval(approvalId)
+        if (!current() || fresh.batchId !== batch.id) return
+        if (
+          emailDraft &&
+          fresh.emailDraft &&
+          fresh.emailDraft.revision < emailDraft.revision
+        )
+          return
+        setEmailDraft(fresh.emailDraft)
+        setState(fresh.state)
+        setBatch({ id: fresh.batchId, pending: fresh.batchPending })
+      } else setState(status.state)
+    },
+  })
 
-  async function decideAll(decision: "approve" | "deny") {
+  async function decideAll(
+    decision: "approve" | "deny",
+    confirmed?: BatchItems
+  ) {
     if (!batch.id || batchBusy) return
     setBatchBusy(decision)
+    let finish: (() => void) | undefined
     try {
       const api = await load()
       if (!api.decideApprovalBatch) return
-      const result = await api.decideApprovalBatch(batch.id, decision)
+      let items = confirmed
+      if (decision === "approve") {
+        if (!items) {
+          items = await api.reviewApprovalBatch?.(batch.id)
+          if (!items || items.length !== batch.pending) {
+            finish = beginChange()
+            toast.add({
+              type: "error",
+              title: "Requests changed. Review them again.",
+            })
+            return
+          }
+          if (items.some((item) => item.emailDraft)) {
+            setReview(items)
+            return
+          }
+        }
+        if (batchBlocked(batch.id)) return
+      }
+      setReview(undefined)
+      finish = beginChange()
+      const result = await api.decideApprovalBatch(
+        batch.id,
+        decision,
+        items?.map((item) => ({
+          id: item.id,
+          revision: item.emailDraft?.revision ?? null,
+        }))
+      )
+      if (result.refresh) {
+        toast.add({
+          type: "error",
+          title: "Requests changed. Review them again.",
+          description: result.decided + " requests approved before the change.",
+        })
+        if (result.woke) onResume?.(result.inputSeq)
+        return
+      }
       if (result.woke) onResume?.(result.inputSeq)
       toast.add({
         type: "success",
@@ -184,7 +305,6 @@ export function ApprovalCard({
           description: "The bot didn't respond. Send it a message to continue.",
         }),
       })
-      window.dispatchEvent(new CustomEvent(BATCH_DECIDED, { detail: batch.id }))
     } catch {
       toast.add({
         type: "error",
@@ -192,6 +312,7 @@ export function ApprovalCard({
         description: "Something went wrong. Try again.",
       })
     } finally {
+      finish?.()
       setBatchBusy(undefined)
     }
   }
@@ -209,7 +330,7 @@ export function ApprovalCard({
           type="button"
           size="sm"
           variant="outline"
-          disabled={!!batchBusy || !!pending}
+          disabled={blocked || !!batchBusy || !!pending}
           onClick={() => void decideAll("approve")}
         >
           {batchBusy === "approve" && <Spinner data-icon="inline-start" />}
@@ -225,32 +346,23 @@ export function ApprovalCard({
           {batchBusy === "deny" && <Spinner data-icon="inline-start" />}
           Decline all
         </Button>
+        {blocked && (
+          <p>Save edits to keep the email pending. Discard declines it.</p>
+        )}
+        {review && (
+          <ApprovalBatchReview
+            items={review}
+            disabled={blocked || !!batchBusy}
+            confirm={() => void decideAll("approve", review)}
+            cancel={() => setReview(undefined)}
+          />
+        )}
       </div>
     ) : null
 
-  useEffect(() => {
-    if (!emailDraft || !["pending", "approved", "running"].includes(state))
-      return
-    let current = true
-    const refresh = async () => {
-      // A hidden tab doesn't need the live state and may hold a stale session
-      if (document.visibilityState !== "visible") return
-      try {
-        const approval = await (await load()).getApproval(approvalId)
-        if (current) setState(approval.state)
-      } catch {
-        /* Keep the saved card through a temporary network failure. */
-      }
-    }
-    const timer = setInterval(() => void refresh(), 3000)
-    return () => {
-      current = false
-      clearInterval(timer)
-    }
-  }, [approvalId, emailDraft, state, load])
-
   async function decide(decision: ApprovalDecision) {
     if (pending) return
+    const finish = beginChange()
     setPending(decision)
     try {
       const { decideApproval, getApproval } = await load()
@@ -266,11 +378,6 @@ export function ApprovalCard({
       }
       setState(result.state)
       if (result.woke) onResume?.(result.inputSeq)
-      // The others from this reply now have one fewer waiting
-      if (batch.id)
-        window.dispatchEvent(
-          new CustomEvent(BATCH_DECIDED, { detail: batch.id })
-        )
       if (!result.woke)
         toast.add({
           type: "info",
@@ -284,6 +391,7 @@ export function ApprovalCard({
         description: "Something went wrong. Try again.",
       })
     } finally {
+      finish?.()
       setPending(undefined)
     }
   }
@@ -293,16 +401,23 @@ export function ApprovalCard({
       <div className="space-y-2">
         <EmailDraftCard
           draft={emailDraft}
+          batchId={batch.id}
           state={state}
           onAction={async (input) => {
-            const result = await (
-              await load()
-            ).actOnEmailDraft(approvalId, input)
-            if (!result.ok) throw new Error(result.message)
-            setState(result.approval.state)
-            if (input.action !== "save" && result.woke)
-              onResume?.(result.inputSeq)
-            return { draft: result.approval.emailDraft, woke: result.woke }
+            const finish = beginChange()
+            try {
+              const result = await (
+                await load()
+              ).actOnEmailDraft(approvalId, input)
+              if (!result.ok) throw new Error(result.message)
+              setState(result.approval.state)
+              setEmailDraft(result.approval.emailDraft)
+              if (input.action !== "save" && result.woke)
+                onResume?.(result.inputSeq)
+              return { draft: result.approval.emailDraft, woke: result.woke }
+            } finally {
+              finish?.()
+            }
           }}
         />
         {batchBar}

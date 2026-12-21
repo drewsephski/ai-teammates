@@ -915,11 +915,18 @@ export const activityEvents = pgTable(
     kind: activityKind().notNull(),
     title: text().notNull(),
     detail: text(),
+    // Exact task identity for recovery, independent of notification retries.
+    routineRunId: text(),
     // Names the event, so a retried task records it once
     dedupeKey: text().unique(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    index("activity_events_user_run_created_idx").on(
+      table.userId,
+      table.routineRunId,
+      table.createdAt
+    ),
     index("activity_events_user_created_idx").on(table.userId, table.createdAt),
   ]
 )

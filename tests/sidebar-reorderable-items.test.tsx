@@ -332,3 +332,84 @@ test("reduced motion drops reset drag transforms immediately", async () => {
     act(() => setAvatarReducedMotion(false))
   }
 })
+
+for (const layout of ["grid", "list"] as const) {
+  test(
+    layout +
+      " forgets an acknowledged optimistic order when the prior order returns",
+    async () => {
+      const saved: string[][] = []
+      const save = async (ids: string[]) => {
+        saved.push(ids)
+      }
+      const show = (rows: typeof items) => (
+        <SidebarReorderableItems
+          items={rows}
+          version={JSON.stringify(rows.map((i) => i.id))}
+          saveOrder={save}
+          label="Bots"
+          layout={layout}
+        />
+      )
+      const pair = items.slice(0, 2)
+      const view = render(show(pair))
+      const link = view.getByRole("link", { name: "Scout" })
+      link.focus()
+      fireEvent.keyDown(link, { altKey: true, key: "End" })
+      await waitFor(() =>
+        assert.equal(view.getByRole("list").getAttribute("aria-busy"), "false")
+      )
+      view.rerender(show(pair.toReversed()))
+      view.rerender(show(pair))
+      assert.deepEqual(order(view), ["Scout", "Quill"])
+      assert.deepEqual(saved, [["quill", "scout"]])
+      assert.equal(document.activeElement, link)
+    }
+  )
+
+  test(
+    layout + " invalidates a pending save through removal and re-addition",
+    async () => {
+      const response = Promise.withResolvers<void>()
+      const saved: string[][] = []
+      const save = async (ids: string[]) => {
+        saved.push(ids)
+        if (saved.length === 1) await response.promise
+      }
+      const view = viewFor(save, layout)
+      const show = (rows: typeof items, version: string) => (
+        <SidebarReorderableItems
+          items={rows}
+          version={version}
+          saveOrder={save}
+          label="Bots"
+          layout={layout}
+        />
+      )
+      const move = () =>
+        fireEvent.keyDown(view.getByRole("link", { name: "Scout" }), {
+          altKey: true,
+          key: "End",
+        })
+      move()
+      view.rerender(show(items, "initial"))
+      assert.deepEqual(order(view), ["Quill", "Maker", "Scout"])
+      view.rerender(show(items.slice(0, 2), "short"))
+      view.rerender(show(items, "initial"))
+      await act(async () => {
+        if (layout === "grid") response.reject(Error("late"))
+        else response.resolve()
+      })
+      assert.deepEqual(order(view), ["Scout", "Quill", "Maker"])
+      assert.doesNotMatch(
+        view.getByRole("status").textContent ?? "",
+        /restored|saved/i
+      )
+      move()
+      await waitFor(() =>
+        assert.equal(view.getByRole("list").getAttribute("aria-busy"), "false")
+      )
+      assert.deepEqual(saved[1], ["quill", "maker", "scout"])
+    }
+  )
+}

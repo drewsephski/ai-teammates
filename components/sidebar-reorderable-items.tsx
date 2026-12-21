@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react"
+import { useLayoutEffect, useId, useRef, useState, type ReactNode } from "react"
 import { motion, Reorder, useReducedMotion } from "motion/react"
 
 import { toast } from "@/components/ui/toast"
@@ -48,6 +48,7 @@ export function SidebarReorderableItems({
   }))
   const order =
     local.version === version ? local.ids : items.map((item) => item.id)
+  const generation = useRef(0)
   const orderRef = useRef(order)
   const beforeDrag = useRef<{ version: string; ids: string[] } | null>(null)
   const saving = useRef(false)
@@ -57,11 +58,17 @@ export function SidebarReorderableItems({
   const instructionsId = useId()
   const reducedMotion = useReducedMotion()
 
-  useEffect(() => {
+  // Consume each server transition, even if an older version later recurs.
+  if (local.version !== version) {
+    setLocal({ version, ids: order })
+    setAnnouncement("")
+  }
+  useLayoutEffect(() => {
     orderRef.current = order
   }, [order])
-  useEffect(
+  useLayoutEffect(
     () => () => {
+      generation.current++
       beforeDrag.current = null
     },
     [version]
@@ -81,12 +88,14 @@ export function SidebarReorderableItems({
   async function commit(previous: string[], next: string[]) {
     if (saving.current || previous.every((id, index) => id === next[index]))
       return
+    const started = generation.current
     saving.current = true
     setPending(true)
     try {
       await saveOrder(next)
-      setAnnouncement("Order saved.")
+      if (generation.current === started) setAnnouncement("Order saved.")
     } catch {
+      if (generation.current !== started) return
       updateOrder(previous)
       setAnnouncement("Couldn't save order. Previous order restored.")
       toast.add({

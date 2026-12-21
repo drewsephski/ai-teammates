@@ -1343,3 +1343,140 @@ test("bot deletion cascades to its documents and invalid writes don't persist", 
   await db.delete(schema.bots).where(eq(schema.bots.id, botId))
   await rejects(docs.getDocument(A, botId, doc.id), /Document not found/)
 })
+
+test("web batch review is owner scoped and exposes only the saved draft", async () => {
+  const service = await import("../services/approvals")
+  const { stageEmailDraft } = await import("../lib/email-draft")
+  const { emailTool, emailInput } = await import("./helpers/email-draft")
+  const batchId = "web-review"
+  await db.insert(schema.approvals).values({
+    id: "review_mail",
+    batchId,
+    userId: A,
+    botId: "bot_a1",
+    chatId: "chat_a1",
+    toolkit: "gmail",
+    toolSlug: emailTool.slug,
+    accountId: "gmail_a",
+    arguments: stageEmailDraft(emailTool, emailInput)!,
+    summary: "Mail",
+    expiresAt: new Date(Date.now() + 60000),
+  })
+  assert.deepEqual(await service.reviewApprovalBatch(B, batchId), [])
+  const [row] = await service.reviewApprovalBatch(A, batchId)
+  assert.equal(row.emailDraft?.body, emailInput.body)
+  assert.ok(!("arguments" in row))
+  const item = { id: row.id, revision: 0 }
+  const result = await service.decideApprovalBatch(
+    B,
+    batchId,
+    { decision: "approve" },
+    async () => assert.fail(),
+    { mode: "reviewed", items: [item] }
+  )
+  assert.equal(result.decided, 0)
+  await assert.rejects(
+    service.decideApprovalBatch(
+      A,
+      batchId,
+      { decision: "approve" },
+      async () => assert.fail(),
+      { mode: "reviewed", items: [item, item] }
+    )
+  )
+})
+
+test("web group retry reuses the committed row and preserves intervening edits", async () => {
+  const { groupCreateRequest } = await import("../lib/group-create-request")
+  const { requestIdSchema } = await import("../services/bots")
+  for (const bad of ["", "bad id", "a".repeat(129), undefined])
+    assert.equal(requestIdSchema.safeParse(bad).success, false)
+  const owner = "web_group_retry"
+  const values = { name: "Original", botIds: await paidTeam(owner, 3) }
+  const request = groupCreateRequest()
+  const save = (data: typeof values, id: string) =>
+    chats.createGroupChat(owner, data, requestIdSchema.parse(id))
+  const groups = () =>
+    db
+      .select()
+      .from(schema.chats)
+      .where(
+        and(eq(schema.chats.userId, owner), eq(schema.chats.kind, "group"))
+      )
+  await assert.rejects(
+    request.submit(values, async (data, id) => {
+      await save(data, id)
+      throw Error("lost")
+    }),
+    /lost/
+  )
+  const [created] = await groups()
+  await chats.updateGroupChat(owner, created.id, {
+    name: "Changed",
+    botIds: values.botIds.slice(1),
+  })
+  const members = await groupMembers(created.id)
+  assert.equal(members.length, 2)
+  assert.equal((await request.submit(values, save))?.id, created.id)
+  assert.equal((await groups()).length, 1)
+  assert.deepEqual(await groupMembers(created.id), members)
+  assert.notEqual((await request.submit(values, save))?.id, created.id)
+  assert.equal((await groups()).length, 2)
+})
+
+test("approval status is bounded, owner and batch scoped and returns only public state", async () => {
+  const { approvalBatchStatus: status } = await import("../services/approvals")
+  const { stageEmailDraft } = await import("../lib/email-draft")
+  const { emailTool, emailInput } = await import("./helpers/email-draft")
+  const batchId = "status_batch"
+  await db
+    .insert(schema.bots)
+    .values({ id: "status_bot", userId: B, name: "Status", job: "Test" })
+  await db.insert(schema.chats).values({ id: "status_chat", userId: B })
+  const base = {
+    batchId,
+    userId: A,
+    botId: "bot_a1",
+    chatId: "chat_a1",
+    toolkit: "gmail",
+    toolSlug: emailTool.slug,
+    accountId: "gmail_a",
+    arguments: stageEmailDraft(emailTool, emailInput)!,
+    summary: "Mail",
+    expiresAt: new Date(Date.now() + 60000),
+  }
+  await db.insert(schema.approvals).values([
+    { ...base, id: "status_a" },
+    {
+      ...base,
+      id: "status_b",
+      userId: B,
+      botId: "status_bot",
+      chatId: "status_chat",
+    },
+    { ...base, id: "status_old", expiresAt: new Date(0) },
+    { ...base, id: "status_other", arguments: {} },
+    { ...base, id: "status_solo", batchId: null },
+  ])
+  const ids = ["status_a", "status_b", "status_solo", "status_old", "missing"]
+  const rows = await status(A, batchId, ids)
+  assert.deepEqual(
+    rows.sort((a, b) => a.id.localeCompare(b.id)),
+    [
+      { id: "status_a", batchPending: 2, revision: 0, state: "pending" },
+      { id: "status_old", batchPending: 2, revision: 0, state: "expired" },
+    ]
+  )
+  assert.deepEqual(await status(A, null, ids), [
+    { id: "status_solo", batchPending: 0, revision: 0, state: "pending" },
+  ])
+  assert.deepEqual(await status(B, batchId, ["status_a"]), [])
+  assert.deepEqual(await status(A, "wrong", ids), [])
+  for (const invalid of [
+    [],
+    ["a", "a"],
+    [""],
+    Array.from({ length: 11 }, (_, i) => String(i)),
+  ])
+    await assert.rejects(status(A, batchId, invalid))
+})
