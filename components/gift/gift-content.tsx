@@ -4,7 +4,6 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   CheckIcon,
-  ChevronDownIcon,
   MessagesSquareIcon,
   SparklesIcon,
 } from "lucide-react"
@@ -13,6 +12,12 @@ import { AppDownloadQr } from "@/components/app-download-qr"
 import { ChatAvatar } from "@/components/chat-avatar"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import landing from "@/components/landing/bot/bot-landing.module.css"
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion"
 import { iosAppStoreUrl, type MobilePlatform } from "@/lib/app-download"
 import {
   GIFT_MAX_BOTS,
@@ -21,7 +26,6 @@ import {
 } from "@/lib/gift-policy"
 import { describeSchedule, timeZoneSchema } from "@/lib/routine-policy"
 import type { GiftPreview, ClaimGiftResult } from "@/services/gifts"
-import { GiftDisclosure } from "./gift-disclosure"
 import { GiftDownloads } from "./gift-downloads"
 import { GiftBotExamples } from "./gift-examples"
 import { Characters, GiftLetter, focusHeading, GiftStage } from "./gift-stage"
@@ -349,9 +353,9 @@ function GiftDetails({
       <h2 id="gift-inside" className={styles.label}>
         What’s inside
       </h2>
-      <GiftDisclosure
-        summary={
-          <>
+      <Accordion multiple keepMounted>
+        <AccordionItem value="pro">
+          <AccordionTrigger className={styles.trigger}>
             <SparklesIcon size={20} aria-hidden="true" />
             <span>
               <strong>
@@ -359,22 +363,20 @@ function GiftDetails({
               </strong>
               <span>Starts when you claim. No card or renewal.</span>
             </span>
-            <ChevronDownIcon size={18} aria-hidden="true" />
-          </>
-        }
-      >
-        <p className={styles.fine}>
-          Connect unlimited apps and create up to {GIFT_MAX_BOTS} bots. Each
-          month includes an AI allowance
-          {computerHours > 0 &&
-            ` and ${computerHours} ${computerHours === 1 ? "hour" : "hours"} of cloud computer time`}
-          .
-        </p>
-      </GiftDisclosure>
-      {bots.length > 0 && (
-        <GiftDisclosure
-          summary={
-            <>
+          </AccordionTrigger>
+          <AccordionContent className={styles.panel}>
+            <p className={styles.fine}>
+              Connect unlimited apps and create up to {GIFT_MAX_BOTS} bots. Each
+              month includes an AI allowance
+              {computerHours > 0 &&
+                ` and ${computerHours} ${computerHours === 1 ? "hour" : "hours"} of cloud computer time`}
+              .
+            </p>
+          </AccordionContent>
+        </AccordionItem>
+        {bots.length > 0 && (
+          <AccordionItem value="bots">
+            <AccordionTrigger className={styles.trigger}>
               <MessagesSquareIcon size={20} aria-hidden="true" />
               <span>
                 <strong>
@@ -388,28 +390,28 @@ function GiftDetails({
                     : "They join your account when you claim."}
                 </span>
               </span>
-              <ChevronDownIcon size={18} aria-hidden="true" />
-            </>
-          }
-        >
-          <ul>
-            {bots.map((bot, index) => (
-              <li key={index}>
-                <ChatAvatar
-                  seed={bot.avatar}
-                  className="size-[30px]"
-                  identity={bot.name}
-                  interactive
-                />
-                <div>
-                  <strong>{bot.name}</strong>
-                  <span>{bot.job}</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </GiftDisclosure>
-      )}
+            </AccordionTrigger>
+            <AccordionContent className={styles.panel}>
+              <ul>
+                {bots.map((bot, index) => (
+                  <li key={index}>
+                    <ChatAvatar
+                      seed={bot.avatar}
+                      className="size-[30px]"
+                      identity={bot.name}
+                      interactive
+                    />
+                    <div>
+                      <strong>{bot.name}</strong>
+                      <span>{bot.job}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </AccordionContent>
+          </AccordionItem>
+        )}
+      </Accordion>
       {routines.length > 0 && (
         <section className={styles.routines} aria-label="Scheduled routines">
           {routines.map(({ name, routine }, index) => (

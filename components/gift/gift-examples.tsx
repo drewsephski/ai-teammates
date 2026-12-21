@@ -80,6 +80,7 @@ export function GiftExamples({
     reply.play()
   }
   const card = revised ? example.revisedCard : example.card
+  const quiz = revised ? undefined : example.quiz
   const icons = !!example.icon
   return (
     <section
@@ -167,14 +168,10 @@ export function GiftExamples({
             <p className={styles.reply}>
               {revised ? example.revised : example.reply}
             </p>
-            {!revised && example.quiz && (
+            {(card || quiz) && (
               <div className={styles.cardSlot}>
-                <SampleQuiz quiz={example.quiz} />
-              </div>
-            )}
-            {card && (
-              <div className={styles.cardSlot}>
-                <GiftSampleCard card={card} name={example.name} />
+                {card && <GiftSampleCard card={card} name={example.name} />}
+                {quiz && <SampleQuiz quiz={quiz} />}
               </div>
             )}
           </div>

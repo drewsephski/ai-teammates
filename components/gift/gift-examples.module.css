@@ -65,7 +65,7 @@
   font-weight: 450;
 }
 
-.examples button:not(.emailCard *),
+.examples button:where(:not(.emailCard *)),
 .author {
   display: flex;
   align-items: center;
@@ -74,7 +74,7 @@
   line-height: 1.25;
 }
 
-.examples button:not(.emailCard *) {
+.examples button:where(:not(.emailCard *)) {
   justify-content: center;
   min-height: 44px;
   cursor: pointer;
@@ -307,7 +307,7 @@
   .exchange {
     min-height: calc(8lh + 64px);
   }
-  .examples button:not(.emailCard *) {
+  .examples button:where(:not(.emailCard *)) {
     font-size: 13px;
   }
   .preview {
