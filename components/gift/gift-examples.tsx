@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { ArrowUpRight, Check, Copy, Undo2, type LucideIcon } from "lucide-react"
+import { useReducedMotion } from "motion/react"
 
 import { ChatAvatar } from "@/components/chat-avatar"
 import type { AvatarState } from "@/lib/avatar-state"
@@ -28,6 +29,7 @@ export function GiftBotExamples({ bots }: { bots: SampleBot[] }) {
 // The sample reply is in the page at once for tests and screen readers. Only
 // its appearance waits a beat, while the author avatar shows it thinking.
 function useReplyBeat() {
+  const reduce = useReducedMotion()
   const [state, setState] = useState<AvatarState>("idle")
   const [beat, setBeat] = useState(0)
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
@@ -38,7 +40,7 @@ function useReplyBeat() {
   function play() {
     timers.current.forEach(clearTimeout)
     setBeat((count) => count + 1)
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    if (reduce) return
     setState("thinking")
     timers.current = [
       setTimeout(() => setState("complete"), 640),

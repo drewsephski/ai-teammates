@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Gift } from "lucide-react"
+import { useReducedMotion } from "motion/react"
 
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import { parseBotAvatar } from "@/lib/bot-avatar"
@@ -24,11 +25,11 @@ export function GiftStage({
 }) {
   const [stage, setStage] = useState<"wrapped" | "open" | "replay">("wrapped")
   const open = opened || stage === "open"
+  const reduce = useReducedMotion()
 
   function unwrap() {
     // A soft double tap where the device supports it. iPhone has no vibration API.
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-      navigator.vibrate?.([14, 70, 22])
+    if (!reduce) navigator.vibrate?.([14, 70, 22])
     setStage("open")
   }
 
