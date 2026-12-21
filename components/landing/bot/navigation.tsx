@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { KraftyLogo } from "@/components/krafty-wordmark"
 import { MenuIcon, XIcon } from "lucide-react"
+import { AppChoice } from "./app-choice"
 import styles from "./navigation.module.css"
 
 const navigation = [
@@ -16,7 +17,15 @@ const navigation = [
   ["Get the app", "/download"],
 ] as const
 
-export function BotNavigation({ workspaceHref }: { workspaceHref: string }) {
+export function BotNavigation({
+  workspaceHref,
+  offerApp = false,
+  children,
+}: {
+  workspaceHref: string
+  children?: React.ReactNode
+  offerApp?: boolean
+}) {
   const [open, setOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
@@ -49,12 +58,23 @@ export function BotNavigation({ workspaceHref }: { workspaceHref: string }) {
           </Link>
         </nav>
         <div className={styles.actions}>
+          {children}
           <Link href="/#pricing" className={styles.plans}>
             View plans
           </Link>
-          <Link href={workspaceHref} prefetch={false} className={styles.start}>
-            Open Krafty
-          </Link>
+          {offerApp ? (
+            <AppChoice href={workspaceHref} className={styles.start}>
+              Open Krafty
+            </AppChoice>
+          ) : (
+            <Link
+              href={workspaceHref}
+              prefetch={false}
+              className={styles.start}
+            >
+              Open Krafty
+            </Link>
+          )}
           <button
             type="button"
             className={styles.toggle}

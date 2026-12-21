@@ -1,11 +1,12 @@
 import "./helpers/dom"
+import "./helpers/css.mjs"
 import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
 
 import { Snowfall, SnowToggle } from "../components/snowfall"
 
-Object.assign(globalThis, { SVGElement: window.SVGElement })
+Object.assign(globalThis, { SVGElement: window.SVGElement, self: window })
 Object.assign(window, {
   matchMedia: () => ({
     matches: true,
@@ -78,4 +79,28 @@ test("snow can still be stopped when storage is full", (t) => {
   write.mock.restore()
   fireEvent.click(button)
   assert.equal(button.getAttribute("aria-pressed"), "true")
+})
+
+test("the homepage navigation and workspace share one snow preference", async () => {
+  const { BotNavigation } = await import("../components/landing/bot/navigation")
+  const view = render(
+    <>
+      <Snowfall className="home-snow" />
+      <BotNavigation workspaceHref="/workspace">
+        <SnowToggle />
+      </BotNavigation>
+    </>
+  )
+  fireEvent.click(view.getByRole("button", { name: "Let it snow" }))
+  assert.ok(view.container.querySelector(".home-snow"))
+  view.rerender(<Dashboard />)
+  assert.equal(view.container.querySelector(".home-snow"), null)
+  assert.equal(
+    view.container.querySelectorAll('[data-slot="snowfall"]').length,
+    1
+  )
+  const toggle = view.getByRole("button", { name: "Let it snow" })
+  assert.equal(toggle.getAttribute("aria-pressed"), "true")
+  fireEvent.click(toggle)
+  assert.equal(view.container.querySelector('[data-slot="snowfall"]'), null)
 })

@@ -56,6 +56,7 @@
   transition: background 0.2s;
 }
 .start {
+  cursor: pointer;
   background: #fff;
   color: #111;
 }
@@ -87,6 +88,17 @@
   display: block;
   padding: 12px;
 }
+@media (min-width: 1024px) and (max-width: 1099px) {
+  .plans {
+    display: none;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1180px) {
+  .bar,
+  .desktop {
+    gap: 16px;
+  }
+}
 @media (min-width: 1024px) {
   .mobile {
     display: none;
@@ -104,5 +116,26 @@
   }
   .toggle {
     display: flex;
+  }
+}
+@media (max-width: 399px) {
+  .bar,
+  .actions {
+    gap: 6px;
+  }
+  .toggle {
+    width: 40px;
+    height: 40px;
+  }
+  .start {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 349px) {
+  .bar {
+    padding-inline: 8px;
+  }
+  .logo {
+    font-size: 21px;
   }
 }

@@ -10,6 +10,8 @@ import {
   MonitorIcon,
 } from "lucide-react"
 
+import { Snowfall, SnowToggle } from "@/components/snowfall"
+import { AppChoice } from "@/components/landing/bot/app-choice"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import { BotNavigation } from "@/components/landing/bot/navigation"
 import { BotChatDemo } from "@/components/landing/bot/chat-demo"
@@ -83,7 +85,10 @@ export default async function LandingPage() {
       <a className={styles.skip} href="#main">
         Skip to content
       </a>
-      <BotNavigation workspaceHref={workspaceHref} />
+      <Snowfall className={styles.snowfall} />
+      <BotNavigation workspaceHref={workspaceHref} offerApp>
+        <SnowToggle className={styles.snowToggle} />
+      </BotNavigation>
       <aside className={pulse.banner} aria-label={`New: ${pulseName}`}>
         <Link href={pulsePath} className={pulse.bannerLink}>
           <span className={pulse.bannerTag}>New</span>
@@ -134,6 +139,7 @@ export default async function LandingPage() {
           </p>
           <div className={styles.actions}>
             <GetStartedButton
+              offerApp
               href={startHref}
               label={
                 isAuthenticated ? "Open your workspace" : "Try Krafty free"
@@ -286,9 +292,9 @@ export default async function LandingPage() {
           <h2 id="get-started-title">Got something you keep putting off?</h2>
           <p>Hand it to Krafty. It’s free to start.</p>
           <div className={styles.actions}>
-            <Link href={startHref} prefetch={false} className={styles.button}>
+            <AppChoice href={startHref} className={styles.button}>
               {isAuthenticated ? "Open your workspace" : "Try Krafty free"}
-            </Link>
+            </AppChoice>
             <a href="#pricing" className={styles.secondaryButton}>
               See pricing
             </a>

@@ -30,8 +30,8 @@ export default async function DashboardLayout({
     >
       <SessionKeeper />
       <AppSidebar />
-      <Snowfall />
-      <SidebarInset className="h-svh min-w-0 overflow-hidden bg-card">
+      <SidebarInset className="isolate h-svh min-w-0 overflow-hidden bg-card">
+        <Snowfall />
         <ScrollArea className="h-full">
           <ComputerResumeProvider key={sessionId}>
             {children}

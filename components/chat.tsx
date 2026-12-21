@@ -651,7 +651,10 @@ function ChatMessages({
   return (
     <div data-slot="chat" className="flex min-h-0 flex-1 flex-col">
       <Conversation>
-        <ConversationContent className="mx-auto w-full max-w-xl gap-3 px-5 py-8 sm:px-8">
+        <ConversationContent
+          data-slot="chat-messages"
+          className="mx-auto w-full max-w-xl gap-3 px-5 py-8 sm:px-8"
+        >
           {visibleMessages.length === 0 && !setup && (
             <ConversationEmptyState className="min-h-[45svh] gap-6">
               <BotMark

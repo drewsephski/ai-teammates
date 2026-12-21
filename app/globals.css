@@ -300,9 +300,34 @@
 .dark {
   --chat-surface: #111111;
 }
-.chat-surface,
+/* Snow sits below the scroll area. Back whole content groups with their
+   page surface so even transparent buttons and labels stay clear. */
+.app-shell [data-slot="sidebar-inset"]:has(.chat-surface),
 .app-shell [data-slot="chat-header"] {
   background: var(--chat-surface);
+}
+.app-shell [data-slot="snowfall"] {
+  top: 4rem;
+}
+.app-shell
+  [data-slot="sidebar-inset"]:has(.chat-surface)
+  > [data-slot="snowfall"] {
+  top: 3rem;
+}
+.app-shell
+  [data-slot="snowfall"]
+  ~ *
+  [data-slot="page-header"]
+  ~ div
+  > :is(div, section, ul, form, h1, a) {
+  background-color: var(--card);
+}
+.app-shell
+  [data-slot="snowfall"]
+  ~ *
+  :is(.chat-composer, [data-slot="chat-messages"]) {
+  background-color: var(--chat-surface);
+  background-clip: content-box;
 }
 
 /* Identity colors stay stable; a fine edge keeps pale silhouettes readable. */

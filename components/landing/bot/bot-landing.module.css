@@ -11,6 +11,47 @@
     scroll-behavior: smooth;
   }
 }
+.landing:has(> .snowfall) {
+  isolation: isolate;
+}
+.snowfall ~ main > section:not(.hero),
+.snowfall ~ footer,
+.snowfall ~ main .heroTitle,
+.snowfall ~ main .heroCopy {
+  background-color: #0a0a0a;
+  background-clip: content-box;
+}
+.snowfall ~ main .heroTitle {
+  width: fit-content;
+  margin-inline: auto;
+}
+.snowfall ~ aside {
+  background-color: #0a0a0a;
+}
+.landing .snowfall {
+  position: fixed;
+  inset-block-start: 64px;
+  color: #fff;
+  opacity: 0.5;
+  mask-image: linear-gradient(90deg, #000, #0005 35% 65%, #000);
+}
+.landing .snowToggle {
+  background: #232323;
+  color: #fff;
+  cursor: pointer;
+}
+.landing .snowToggle:hover {
+  background: #353535;
+}
+.landing .snowToggle[aria-pressed="true"] {
+  background: #fff;
+  color: #111;
+}
+@media (max-width: 1023px) {
+  .landing .snowfall {
+    inset-block-start: 84px;
+  }
+}
 .landing * {
   box-sizing: border-box;
 }
@@ -65,6 +106,7 @@
   color: #0a0a0a;
   font-size: 16px;
   line-height: 24px;
+  cursor: pointer;
   transition: background-color 0.2s ease-out;
 }
 .button:hover {

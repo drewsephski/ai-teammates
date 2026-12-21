@@ -1,0 +1,41 @@
+.dialog {
+  color-scheme: dark;
+  background: #161615;
+  color: #fff;
+}
+.dialog [data-slot="dialog-close"]:hover {
+  background: #353535;
+  color: #fff;
+}
+.options {
+  display: grid;
+  gap: 10px;
+}
+.options a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  color: #fff;
+  background: #252525;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.options a:hover {
+  background: #303030;
+}
+.options a:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.options img {
+  border-radius: 8px;
+  flex: none;
+}
+.options svg {
+  flex: none;
+  margin-left: auto;
+  color: #bcbcbc;
+}

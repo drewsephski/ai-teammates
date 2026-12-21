@@ -10,12 +10,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
 import { createBooleanPreference } from "@/lib/boolean-preference"
 
 const { useValue: useSnow, set: setSnow } =
   createBooleanPreference("krafty-snow")
 
-export function SnowToggle() {
+export function SnowToggle({ className }: { className?: string }) {
   const enabled = useSnow()
   return (
     <Tooltip>
@@ -25,9 +26,10 @@ export function SnowToggle() {
             type="button"
             variant={enabled ? "default" : "ghost"}
             size="icon"
-            className={
-              enabled ? undefined : "bg-sidebar-accent/50 text-muted-foreground"
-            }
+            className={cn(
+              !enabled && "bg-sidebar-accent/50 text-muted-foreground",
+              className
+            )}
             aria-label="Let it snow"
             aria-pressed={enabled}
             onClick={() => setSnow(!enabled)}
@@ -44,9 +46,9 @@ export function SnowToggle() {
 }
 
 // Mount outside the sidebar so closing its mobile sheet keeps the snow running.
-export function Snowfall() {
+export function Snowfall({ className }: { className?: string }) {
   const enabled = useSnow()
-  return enabled ? <SnowField /> : null
+  return enabled ? <SnowField className={className} /> : null
 }
 
 const maxFlakes = 84
@@ -83,7 +85,7 @@ function flakeCount() {
   )
 }
 
-function SnowField() {
+function SnowField({ className }: { className?: string }) {
   const [flakes] = useState(createFlakes)
   const [count, setCount] = useState(flakeCount)
   const [still, setStill] = useState(useReducedMotion())
@@ -108,7 +110,10 @@ function SnowField() {
     <div
       data-slot="snowfall"
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-20 overflow-hidden text-muted-foreground opacity-55 select-none dark:text-foreground dark:opacity-100"
+      className={cn(
+        "pointer-events-none absolute inset-0 -z-10 overflow-hidden text-muted-foreground opacity-35 select-none dark:text-foreground dark:opacity-50",
+        className
+      )}
     >
       {visible.map((flake, index) => (
         <motion.span
