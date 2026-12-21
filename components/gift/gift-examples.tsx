@@ -6,6 +6,7 @@ import { ChatAvatar } from "@/components/chat-avatar"
 import type { AvatarState } from "@/lib/avatar-state"
 import { giftExamples, type SampleBot } from "@/lib/gift-examples"
 import type { GiftTask } from "@/lib/gift-role-examples"
+import { GiftSampleCard } from "./gift-sample-cards"
 import styles from "./gift-examples.module.css"
 
 type Example = GiftTask &
@@ -78,6 +79,7 @@ export function GiftExamples({
     setRevised(!revised)
     reply.play()
   }
+  const card = revised ? example.revisedCard : example.card
   const icons = !!example.icon
   return (
     <section
@@ -165,6 +167,11 @@ export function GiftExamples({
             <p className={styles.reply}>
               {revised ? example.revised : example.reply}
             </p>
+            {card && (
+              <div className={styles.cardSlot}>
+                <GiftSampleCard card={card} name={example.name} />
+              </div>
+            )}
           </div>
         </div>
         <div className={styles.controls}>

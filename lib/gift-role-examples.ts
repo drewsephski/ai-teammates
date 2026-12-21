@@ -1,19 +1,62 @@
+// A sample can show the card the real app would put in the chat. Sources
+// link to real pages; nothing in a sample runs, sends or books anything.
+export type GiftSource = { title: string; url: string; note: string }
+export type GiftFlight = {
+  label: string
+  detail: string
+  price: string
+  pick?: boolean
+}
+export type GiftCard =
+  | { kind: "sources"; sources: GiftSource[] }
+  | {
+      kind: "email"
+      to: string
+      subject: string
+      body: string
+      inReplyTo?: string
+    }
+  | {
+      kind: "computer"
+      fields: string[]
+      results: GiftFlight[]
+      hold: string
+    }
+
 export type GiftTask = {
   label: string
   prompt: string
   reply: string
   followUp: string
   revised: string
+  card?: GiftCard
+  revisedCard?: GiftCard
 }
 
 export const trip: GiftTask = {
   label: "Plan a trip",
-  prompt: "Plan a car-free afternoon in Chicago with my kids.",
+  prompt:
+    "Find the cheapest round trip from Chicago to Denver, Friday to Sunday, the second weekend in March.",
   reply:
-    "Start at the Bean, cross the footbridge to the playground at Maggie Daley Park, then walk to the lake for a picnic.",
-  followUp: "Plan for rain",
+    "I can open my computer, search a travel site and compare fares for you. I’ll stop before anything is booked.",
+  followUp: "Open your computer",
   revised:
-    "Take the bus to Navy Pier for a dry afternoon. Build a fort at Chicago Children’s Museum, then grab pizza without leaving the pier.",
+    "The cheapest nonstop is $148 round trip, leaving Friday at 7:05 am. A one-stop flight saves $19 but adds three hours. Booking waits for your approval.",
+  revisedCard: {
+    kind: "computer",
+    fields: ["Chicago (ORD) → Denver (DEN)", "Fri – Sun · 1 adult"],
+    results: [
+      { label: "1 stop · 6:10 am", detail: "5h 40m", price: "$129" },
+      {
+        label: "Nonstop · 7:05 am",
+        detail: "2h 35m",
+        price: "$148",
+        pick: true,
+      },
+      { label: "Nonstop · 5:40 pm", detail: "2h 30m", price: "$176" },
+    ],
+    hold: "Book the 7:05 am nonstop for $148",
+  },
 }
 
 export const deal: GiftTask = {
@@ -21,10 +64,30 @@ export const deal: GiftTask = {
   prompt:
     "Find the best price on new Sony WH-1000XM5 headphones, including shipping.",
   reply:
-    "The $249 pair with free shipping wins. The $239 listing adds $18 for delivery, so you’d pay $8 more.",
+    "I found the black WH-1000XM5 at three stores. Prices change daily, so open a listing for today’s total. In a real chat I compare each total with shipping and point out the lowest. The purchase stays with you.",
+  card: {
+    kind: "sources",
+    sources: [
+      {
+        title: "Sony WH-1000XM5 Wireless Noise Cancelling Headphones",
+        url: "https://www.bestbuy.com/product/sony-wh-1000xm5-wireless-noise-cancelling-over-the-ear-headphones-black/J7XSRH5CXG/sku/6505727",
+        note: "bestbuy.com",
+      },
+      {
+        title: "WH-1000XM5 Premium Wireless Noise Cancelling Headphones",
+        url: "https://electronics.sony.com/audio/headphones/headband/p/wh1000xm5-b",
+        note: "electronics.sony.com · Sony’s own store",
+      },
+      {
+        title: "Sony WH-1000XM5 Premium Noise Cancelling Wireless Headphones",
+        url: "https://www.amazon.com/dp/B09XS7JWHH",
+        note: "amazon.com",
+      },
+    ],
+  },
   followUp: "Track the price daily",
   revised:
-    "I’d check prices every morning and send you a link in chat if the total drops below $249. I’d leave the purchase to you.",
+    "I’d check prices every morning and send you a link in chat if the total drops. I’d leave the purchase to you.",
 }
 
 export const email: GiftTask = {
@@ -34,7 +97,14 @@ export const email: GiftTask = {
     "Maya needs a headcount for Saturday’s dinner by 4 pm. The other messages are receipts and newsletters.",
   followUp: "Draft a reply for two",
   revised:
-    "“Hey Maya, count us in for Saturday. There’ll be two of us. Can we bring dessert?”",
+    "Here’s a reply to Maya. Change anything you like. Nothing goes out until you press Send.",
+  revisedCard: {
+    kind: "email",
+    to: "maya@example.com",
+    subject: "Re: Saturday dinner",
+    inReplyTo: "“Saturday dinner” from Maya",
+    body: "Hey Maya,\n\nCount us in for Saturday. There’ll be two of us. Can we bring dessert?\n\nSee you then",
+  },
 }
 
 // Match specific roles before broad terms like “research” and “planning”.

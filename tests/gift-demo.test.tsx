@@ -42,7 +42,7 @@ test("the public gift can be unwrapped repeatedly without sign-in or redemption"
     )
     assert.ok(view.getByText(/nothing to claim/))
     assert.ok(view.getByRole("button", { name: "Plan a trip", pressed: true }))
-    assert.ok(view.getByText(/Start at the Bean/))
+    assert.ok(view.getByText(/open my computer, search a travel site/))
     assert.equal(view.queryByRole("button", { name: /claim/i }), null)
     for (const [name, target] of [
       [/iPhone/, iosAppStoreUrl],
@@ -58,7 +58,15 @@ test("the public gift can be unwrapped repeatedly without sign-in or redemption"
     assert.equal(view.container.querySelector("form"), null)
     fireEvent.click(view.getByRole("button", { name: "Sort email" }))
     fireEvent.click(view.getByRole("button", { name: "Draft a reply for two" }))
-    assert.ok(view.getByText(/Can we bring dessert/))
+    const draft = await view.findByRole("form", { name: "Email draft" })
+    assert.match(
+      draft.querySelector("textarea")?.value ?? "",
+      /Can we bring dessert/
+    )
+    assert.ok(view.getByText(/Send doesn’t email anyone/))
+    fireEvent.click(view.getByRole("button", { name: "Send" }))
+    await view.findByText(/didn’t email anyone/, undefined, { timeout: 3000 })
+    assert.ok(view.getByText("Sent"))
     fireEvent.click(replay)
     await view.findByRole(
       "heading",
@@ -79,24 +87,31 @@ test("demo tasks show different sample replies and copy only the selected prompt
     const click = (name: string) =>
       fireEvent.click(view.getByRole("button", { name }))
     click("Unwrap your gift")
-    click("Plan for rain")
-    assert.ok(view.getByText(/Navy Pier/))
+    click("Open your computer")
+    assert.ok(view.getByText(/cheapest nonstop is \$148/))
+    assert.ok(view.getByText("Book the 7:05 am nonstop for $148"))
+    click("Approve")
+    assert.ok(view.getByText(/didn’t book anything/))
     click("Copy prompt")
     await view.findByRole("button", { name: "Copied" })
     assert.deepEqual(written, [
-      "Plan a car-free afternoon in Chicago with my kids. Plan for rain.",
+      "Find the cheapest round trip from Chicago to Denver, Friday to Sunday, the second weekend in March. Open your computer.",
     ])
 
     click("Find a deal")
     assert.ok(view.getByRole("button", { name: "Find a deal", pressed: true }))
     assert.ok(view.getByText("Scout"))
-    assert.ok(view.getByText(/free shipping wins/))
-    assert.equal(view.queryByText(/Navy Pier/), null)
+    assert.ok(view.getByText(/three stores/))
+    assert.match(
+      view.getByRole("link", { name: /bestbuy\.com/ }).getAttribute("href")!,
+      /^https:\/\/www\.bestbuy\.com\//
+    )
+    assert.equal(view.queryByText(/cheapest nonstop/), null)
     assert.ok(view.getByRole("button", { name: "Copy prompt" }))
     click("Track the price daily")
     assert.ok(view.getByText(/check prices every morning/))
     click("Original prompt")
-    assert.ok(view.getByText(/free shipping wins/))
+    assert.ok(view.getByText(/three stores/))
     click("Sort email")
     assert.ok(view.getByText("Kit"))
     assert.ok(view.getByText(/Maya needs a headcount/))
@@ -119,8 +134,8 @@ test("the demo keeps the prompt available when clipboard access is blocked", asy
     (await view.findByRole("alert")).textContent ?? "",
     /copy it manually/
   )
-  assert.ok(view.getByText(/Plan a car-free afternoon/))
-  fireEvent.click(view.getByRole("button", { name: "Plan for rain" }))
+  assert.ok(view.getByText(/cheapest round trip/))
+  fireEvent.click(view.getByRole("button", { name: "Open your computer" }))
   assert.equal(view.queryByRole("alert"), null)
 })
 
