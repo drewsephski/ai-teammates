@@ -188,6 +188,20 @@
   pointer-events: none;
   z-index: 5;
 }
+.bloom {
+  opacity: 0;
+  pointer-events: none;
+}
+.box > .bloom {
+  inset: -70%;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    #ffe7c2b3,
+    #ffb76d40 45%,
+    transparent
+  );
+}
 .burst {
   z-index: 2;
   pointer-events: none;
@@ -229,11 +243,31 @@
   width: min(24vw, 11svh, 100px);
   filter: drop-shadow(0 8px 10px #17051455);
 }
+.crew > div {
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
 .crew > div + div {
   margin-left: -4%;
 }
 .crew > div:nth-child(2) {
   z-index: 3;
+}
+.motes {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.motes i {
+  position: absolute;
+  bottom: -8px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 8px 1px #ffd29c99;
+  opacity: 0;
 }
 .note {
   position: relative;
@@ -372,6 +406,11 @@
     transform 150ms var(--lift),
     background-color 180ms ease;
 }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .scene[data-open="false"] .unwrap:hover .box {
+    transform: translateY(-6px) rotate(-1.5deg);
+  }
+}
 @media (hover: hover) and (pointer: fine) {
   .unwrap:hover .cta,
   .downloads a:hover {
@@ -407,6 +446,26 @@
   }
   .scene[data-open="false"] .box::after {
     animation: glimmer 2.4s ease-in-out 2 alternate;
+  }
+  /* Every few seconds the box gives a small hop to invite the tap. */
+  .scene[data-open="false"] .parcel {
+    animation: nudge 5.5s 2.2s ease-in-out infinite;
+  }
+  .unwrap .box {
+    transition: transform 300ms var(--lift);
+  }
+  .scene[data-open="false"] .unwrap:active .box {
+    transform: scale(0.95);
+    transition-duration: 120ms;
+  }
+  .motes i {
+    animation: drift linear infinite;
+  }
+  .scene[data-opening="true"] .bloom {
+    animation: bloom 1300ms 120ms ease-out both;
+  }
+  .crew > div[data-poked] > svg {
+    animation: hop 520ms var(--lift);
   }
   .scene[data-opening="true"] :is(.front, .back) {
     animation: release 1100ms both;
@@ -464,6 +523,62 @@
   }
 }
 
+@keyframes nudge {
+  0%,
+  14%,
+  100% {
+    transform: none;
+  }
+  3% {
+    transform: translateY(-5%) rotate(-3deg);
+  }
+  6% {
+    transform: translateY(0) rotate(2.5deg);
+  }
+  9% {
+    transform: translateY(-2%) rotate(-1.5deg);
+  }
+  12% {
+    transform: rotate(0.5deg);
+  }
+}
+@keyframes drift {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  15% {
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 0.3;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(28px, -92dvh);
+  }
+}
+@keyframes bloom {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+@keyframes hop {
+  40% {
+    transform: translateY(-14%) scale(1.04, 0.97);
+  }
+  70% {
+    transform: translateY(2%) scale(0.98, 1.02);
+  }
+}
 @keyframes enable {
   from {
     visibility: hidden;

@@ -42,8 +42,8 @@ test("the public gift can be unwrapped repeatedly without sign-in or redemption"
     )
     assert.ok(view.getByText(/nothing to claim/))
     assert.ok(view.getByRole("button", { name: "Plan a trip", pressed: true }))
-    assert.ok(view.getByText(/Start at the Bean/))
-    assert.equal(view.queryByRole("button", { name: /claim/i }), null)
+    assert.ok(view.getByText(/open my computer, search a travel site/))
+    assert.equal(view.queryByRole("button", { name: /^claim/i }), null)
     for (const [name, target] of [
       [/iPhone/, iosAppStoreUrl],
       [/Android/, androidDownloadPath],
@@ -58,7 +58,15 @@ test("the public gift can be unwrapped repeatedly without sign-in or redemption"
     assert.equal(view.container.querySelector("form"), null)
     fireEvent.click(view.getByRole("button", { name: "Sort email" }))
     fireEvent.click(view.getByRole("button", { name: "Draft a reply for two" }))
-    assert.ok(view.getByText(/Can we bring dessert/))
+    const draft = await view.findByRole("form", { name: "Email draft" })
+    assert.match(
+      draft.querySelector("textarea")?.value ?? "",
+      /Can we bring dessert/
+    )
+    assert.ok(view.getByText(/Send doesn’t email anyone/))
+    fireEvent.click(view.getByRole("button", { name: "Send" }))
+    await view.findByText(/didn’t email anyone/, undefined, { timeout: 3000 })
+    assert.ok(view.getByText("Sent"))
     fireEvent.click(replay)
     await view.findByRole(
       "heading",
@@ -79,24 +87,31 @@ test("demo tasks show different sample replies and copy only the selected prompt
     const click = (name: string) =>
       fireEvent.click(view.getByRole("button", { name }))
     click("Unwrap your gift")
-    click("Plan for rain")
-    assert.ok(view.getByText(/Navy Pier/))
+    click("Open your computer")
+    assert.ok(view.getByText(/cheapest nonstop is \$148/))
+    assert.ok(view.getByText("Book the 7:05 am nonstop for $148"))
+    click("Approve")
+    assert.ok(view.getByText(/didn’t book anything/))
     click("Copy prompt")
     await view.findByRole("button", { name: "Copied" })
     assert.deepEqual(written, [
-      "Plan a car-free afternoon in Chicago with my kids. Plan for rain.",
+      "Find the cheapest round trip from Chicago to Denver, Friday to Sunday, the second weekend in March. Open your computer.",
     ])
 
     click("Find a deal")
     assert.ok(view.getByRole("button", { name: "Find a deal", pressed: true }))
     assert.ok(view.getByText("Scout"))
-    assert.ok(view.getByText(/free shipping wins/))
-    assert.equal(view.queryByText(/Navy Pier/), null)
+    assert.ok(view.getByText(/three stores/))
+    assert.match(
+      view.getByRole("link", { name: /bestbuy\.com/ }).getAttribute("href")!,
+      /^https:\/\/www\.bestbuy\.com\//
+    )
+    assert.equal(view.queryByText(/cheapest nonstop/), null)
     assert.ok(view.getByRole("button", { name: "Copy prompt" }))
     click("Track the price daily")
     assert.ok(view.getByText(/check prices every morning/))
     click("Original prompt")
-    assert.ok(view.getByText(/free shipping wins/))
+    assert.ok(view.getByText(/three stores/))
     click("Sort email")
     assert.ok(view.getByText("Kit"))
     assert.ok(view.getByText(/Maya needs a headcount/))
@@ -119,8 +134,8 @@ test("the demo keeps the prompt available when clipboard access is blocked", asy
     (await view.findByRole("alert")).textContent ?? "",
     /copy it manually/
   )
-  assert.ok(view.getByText(/Plan a car-free afternoon/))
-  fireEvent.click(view.getByRole("button", { name: "Plan for rain" }))
+  assert.ok(view.getByText(/cheapest round trip/))
+  fireEvent.click(view.getByRole("button", { name: "Open your computer" }))
   assert.equal(view.queryByRole("alert"), null)
 })
 
@@ -165,23 +180,23 @@ test("unwrapping a real gift offers sign-in before downloads and returns to the 
   assert.equal(view.queryByRole("link"), null)
   fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
   assert.ok(view.getByText(props.preview.message))
-  const pro = view.getByRole("button", {
-    name: /6 months of Krafty Pro/,
-    expanded: false,
-  })
-  assert.ok(view.getByText(/Starts when you claim/))
-  fireEvent.click(pro)
-  assert.equal(pro.getAttribute("aria-expanded"), "true")
-  assert.ok(view.getByText(/AI allowance and 50 hours of cloud computer time/))
-  const bots = view.getByRole("button", { name: /Meet Ari/, expanded: false })
-  fireEvent.click(bots)
-  assert.equal(bots.getAttribute("aria-expanded"), "true")
-  assert.equal(pro.getAttribute("aria-expanded"), "true")
-  assert.ok(view.getByRole("region", { name: "Try a sample task" }))
+  // The sample task leads the letter, before any disclosure is opened.
+  const samples = view.getByRole("region", { name: "Try Ari before you claim" })
+  assert.equal(samples.closest("details"), null)
   assert.ok(view.getByText(/Find the original study/))
+  const pro = view.getByText("6 months of Krafty Pro").closest("details")!
+  assert.equal(pro.open, false)
+  assert.ok(view.getByText(/Starts when you claim/))
+  fireEvent.click(pro.querySelector("summary")!)
+  assert.equal(pro.open, true)
+  assert.ok(view.getByText(/AI allowance and 50 hours of cloud computer time/))
+  const bots = view.getByText("Meet Ari").closest("details")!
+  assert.equal(bots.open, false)
+  fireEvent.click(bots.querySelector("summary")!)
+  assert.equal(bots.open, true)
   assert.ok(view.getByText("Researcher"))
   assert.ok(view.getByText(/r••••@example.com/))
-  assert.equal(view.queryByRole("button", { name: /^claim/i }), null)
+  assert.equal(view.queryByRole("button", { name: /claim/i }), null)
   assertNoDownloads(view)
   assert.ok(view.getByText(/save your bots to your account/))
   assert.ok(view.getByText(/App Store or for Android/))
@@ -465,10 +480,7 @@ test("a gift shows the schedule before either explicit start or paused claim", a
     )
     assert.ok(view.getByText("Fishing forecast · Fri at 5:30pm"))
     assertNoDownloads(view)
-    assert.equal(
-      view.getByText(/Fishing forecast/).closest('[data-slot="accordion"]'),
-      null
-    )
+    assert.equal(view.getByText(/Fishing forecast/).closest("details"), null)
     assert.ok(view.getByText(/your time zone and use your AI allowance/))
     fireEvent.click(view.getByText("Meet Ari"))
     fireEvent.click(view.getByRole("button", { name: "Make a packing list" }))
@@ -552,89 +564,6 @@ test("gift samples switch between the recipient’s bots and copy only the activ
   }
 })
 
-test("a nursing gift opens on a playable quiz without claiming or contacting a bot", () => {
-  const bots = [
-    {
-      name: "Flo",
-      avatar: "blob:tablet:1",
-      job: "daily nursing tips and quizzes",
-    },
-    {
-      name: "Tags",
-      avatar: "blob:teardrop:9",
-      job: "thrift finds and sale days",
-    },
-    { name: "Mochi", avatar: "blob:teardrop:4", job: "cats and comedy" },
-    {
-      name: "Pip",
-      avatar: "blob:cloud:3",
-      job: "family debate host",
-      routine: {
-        title: "Sunday debate",
-        weeks: 26,
-        schedule: { kind: "daily" as const, days: [0], time: "17:00" },
-      },
-    },
-  ]
-  const view = render(
-    <GiftContent
-      {...props}
-      opened
-      preview={{ ...props.preview, bots }}
-      account={{
-        email: null,
-        switchAccount: null,
-        claim: async () => assert.fail("quiz cannot claim"),
-      }}
-    />
-  )
-  fireEvent.click(view.getByText("Meet your 4 bots"))
-  assert.equal(view.queryByRole("combobox"), null)
-  const flo = view.getByRole("button", {
-    name: "Nursing quiz with Flo",
-    pressed: true,
-  })
-  const tags = view.getByRole("button", { name: "Thrift hunt with Tags" })
-  const mochi = view.getByRole("button", { name: "Cat headlines with Mochi" })
-  const pip = view.getByRole("button", { name: "Family debate with Pip" })
-  const question = view.getByRole("group", {
-    name: /Which question uses teach-back/,
-  })
-  const options = question.querySelectorAll("button")
-  assert.equal(options.length, 3)
-  assert.equal(question.querySelector('[role="status"]'), null)
-  fireEvent.click(options[0])
-  assert.ok(view.getByText(/A yes can hide confusion/))
-  fireEvent.click(options[1])
-  assert.ok(view.getByText(/Exactly\. Hearing the plan/))
-  assert.equal(options[0].getAttribute("aria-pressed"), "false")
-  assert.equal(options[1].getAttribute("aria-pressed"), "true")
-  const team = view.getByRole("button", { name: /Meet your 4 bots/ })
-  fireEvent.click(team)
-  assert.equal(team.getAttribute("aria-expanded"), "false")
-  fireEvent.click(team)
-  assert.equal(
-    view.getByRole("button", {
-      name: "How will you book the visit?",
-      pressed: true,
-    }),
-    options[1]
-  )
-  assert.ok(view.getByText(/Exactly\. Hearing the plan/))
-  fireEvent.click(options[2])
-  assert.ok(view.getByText(/That offers help/))
-  fireEvent.click(tags)
-  assert.equal(view.queryByText(/teach-back/), null)
-  fireEvent.click(mochi)
-  assert.ok(view.getByText(/Satire/))
-  fireEvent.click(pip)
-  assert.ok(view.getByText(/Give me a conversation starter/))
-  fireEvent.click(flo)
-  assert.equal(view.getByRole("button", { pressed: true }), flo)
-  assert.ok(view.getByRole("button", { name: "Claim & start routines" }))
-  assert.ok(view.getByRole("button", { name: "Claim with routines paused" }))
-})
-
 test("switching tasks keeps one selection and one live reply, even on rapid changes", async () => {
   const { GiftExamples } = await import("../components/gift/gift-examples")
   const { trip, deal } = await import("../lib/gift-role-examples")
@@ -693,4 +622,86 @@ test("gifts without bots and protected gift states show no samples", () => {
     )
     view.unmount()
   }
+})
+
+test("a nursing gift opens on a playable quiz without claiming or contacting a bot", () => {
+  const bots = [
+    {
+      name: "Flo",
+      avatar: "blob:tablet:1",
+      job: "daily nursing tips and quizzes",
+    },
+    {
+      name: "Tags",
+      avatar: "blob:teardrop:9",
+      job: "thrift finds and sale days",
+    },
+    { name: "Mochi", avatar: "blob:teardrop:4", job: "cats and comedy" },
+    {
+      name: "Pip",
+      avatar: "blob:cloud:3",
+      job: "family debate host",
+      routine: {
+        title: "Sunday debate",
+        weeks: 26,
+        schedule: { kind: "daily" as const, days: [0], time: "17:00" },
+      },
+    },
+  ]
+  const view = render(
+    <GiftContent
+      {...props}
+      opened
+      preview={{ ...props.preview, bots }}
+      account={{
+        email: null,
+        switchAccount: null,
+        claim: async () => assert.fail("quiz cannot claim"),
+      }}
+    />
+  )
+  const team = view.getByText("Meet your 4 bots").closest("details")!
+  assert.equal(team.open, false)
+  assert.equal(view.queryByRole("combobox"), null)
+  const flo = view.getByRole("button", {
+    name: "Nursing quiz with Flo",
+    pressed: true,
+  })
+  const tags = view.getByRole("button", { name: "Thrift hunt with Tags" })
+  const mochi = view.getByRole("button", { name: "Cat headlines with Mochi" })
+  const pip = view.getByRole("button", { name: "Family debate with Pip" })
+  const question = view.getByRole("group", {
+    name: /Which question uses teach-back/,
+  })
+  const options = question.querySelectorAll("button")
+  assert.equal(options.length, 3)
+  assert.equal(question.querySelector('[role="status"]'), null)
+  fireEvent.click(options[0])
+  assert.ok(view.getByText(/A yes can hide confusion/))
+  fireEvent.click(options[1])
+  assert.ok(view.getByText(/Exactly\. Hearing the plan/))
+  assert.equal(options[0].getAttribute("aria-pressed"), "false")
+  assert.equal(options[1].getAttribute("aria-pressed"), "true")
+  fireEvent.click(team.querySelector("summary")!)
+  assert.equal(team.open, true)
+  assert.equal(
+    view.getByRole("button", {
+      name: "How will you book the visit?",
+      pressed: true,
+    }),
+    options[1]
+  )
+  assert.ok(view.getByText(/Exactly\. Hearing the plan/))
+  fireEvent.click(options[2])
+  assert.ok(view.getByText(/That offers help/))
+  fireEvent.click(tags)
+  assert.equal(view.queryByText(/teach-back/), null)
+  fireEvent.click(mochi)
+  assert.ok(view.getByText(/Satire/))
+  fireEvent.click(pip)
+  assert.ok(view.getByText(/Give me a conversation starter/))
+  fireEvent.click(flo)
+  assert.equal(view.getByRole("button", { pressed: true }), flo)
+  assert.ok(view.getByRole("button", { name: "Claim & start routines" }))
+  assert.ok(view.getByRole("button", { name: "Claim with routines paused" }))
 })

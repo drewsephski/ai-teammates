@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
+
+import { BotMark } from "@/components/landing/bot/bot-mark"
 import styles from "./gift.module.css"
 
 // The QR/NFC signature never goes in a request URL, even on the auth round trip.
@@ -34,11 +36,19 @@ export function GiftOpen({ id }: { id: string }) {
   }, [id])
   return (
     <main className={styles.stage}>
-      <p role="status" className={styles.lede}>
-        {failed
-          ? "Couldn't open this gift. Scan the full code again in a browser that allows cookies."
-          : "Opening your gift…"}
-      </p>
+      <div className={styles.opening}>
+        <BotMark
+          className={styles.noticeMark}
+          shape="blob"
+          color={failed ? "#a5a5a5" : "#fff3df"}
+          state={failed ? "idle" : "thinking"}
+        />
+        <p role="status" className={styles.lede}>
+          {failed
+            ? "Couldn't open this gift. Scan the full code again in a browser that allows cookies."
+            : "Opening your gift…"}
+        </p>
+      </div>
     </main>
   )
 }
