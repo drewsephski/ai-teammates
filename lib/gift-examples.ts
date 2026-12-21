@@ -90,7 +90,9 @@ function roleTasks({ job, routine }: SampleBot): GiftTask[] {
   ) {
     return [
       {
-        label: "Start a conversation",
+        label: /\bfamily debate\b/i.test(job)
+          ? "Family debate"
+          : "Start a conversation",
         prompt: `Give me a conversation starter for “${routine?.title ?? job}”.`,
         reply:
           "What’s one small thing someone did for you this week that you still remember?",

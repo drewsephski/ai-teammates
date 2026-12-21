@@ -38,7 +38,7 @@ export function GiftExamples({
   return (
     <section className={styles.examples} aria-label="Try a sample task">
       {!example.icon && <h2>Try a sample task</h2>}
-      {examples.length > 3 ? (
+      {examples.length > 4 ? (
         <select
           aria-label="Choose a task"
           value={active}
@@ -90,6 +90,7 @@ export function GiftExamples({
               <strong>{example.name}</strong> · Sample reply
             </div>
             <p>{revised ? example.revised : example.reply}</p>
+            {!revised && example.quiz && <SampleQuiz quiz={example.quiz} />}
           </div>
         </div>
         <div className={styles.controls}>
@@ -105,6 +106,31 @@ export function GiftExamples({
         </div>
       </div>
     </section>
+  )
+}
+
+function SampleQuiz({ quiz }: { quiz: NonNullable<GiftTask["quiz"]> }) {
+  const [answer, setAnswer] = useState<number>()
+  return (
+    <fieldset className={styles.quiz}>
+      <legend>{quiz.question}</legend>
+      {quiz.options.map(({ text, correct }, index) => (
+        <button
+          key={text}
+          type="button"
+          aria-pressed={answer === index}
+          onClick={() => setAnswer(index)}
+        >
+          {text}
+          {answer !== undefined && correct && (
+            <Check size={18} aria-hidden="true" />
+          )}
+        </button>
+      ))}
+      {answer !== undefined && (
+        <p role="status">{quiz.options[answer].feedback}</p>
+      )}
+    </fieldset>
   )
 }
 

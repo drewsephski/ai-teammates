@@ -2,6 +2,10 @@ export type GiftTask = {
   label: string
   prompt: string
   reply: string
+  quiz?: {
+    question: string
+    options: { text: string; feedback: string; correct?: boolean }[]
+  }
   followUp: string
   revised: string
 }

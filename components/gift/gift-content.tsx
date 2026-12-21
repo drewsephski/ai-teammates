@@ -4,7 +4,6 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   CheckIcon,
-  ChevronDownIcon,
   MessagesSquareIcon,
   SparklesIcon,
 } from "lucide-react"
@@ -13,6 +12,12 @@ import { AppDownloadQr } from "@/components/app-download-qr"
 import { ChatAvatar } from "@/components/chat-avatar"
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import landing from "@/components/landing/bot/bot-landing.module.css"
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion"
 import { iosAppStoreUrl, type MobilePlatform } from "@/lib/app-download"
 import {
   GIFT_MAX_BOTS,
@@ -356,9 +361,15 @@ function Revealed({
 function GiftDetails({ gift }: { gift: Open }) {
   const { bots, months, computerHours } = gift
   return (
-    <section className={styles.inside} aria-label="What’s inside">
-      <details>
-        <summary>
+    <Accordion
+      render={<section />}
+      className={styles.inside}
+      aria-label="What’s inside"
+      multiple
+      keepMounted
+    >
+      <AccordionItem value="pro">
+        <AccordionTrigger className={styles.trigger}>
           <SparklesIcon size={20} aria-hidden="true" />
           <span>
             <strong>
@@ -366,19 +377,20 @@ function GiftDetails({ gift }: { gift: Open }) {
             </strong>
             <span>Starts when you claim. No card or renewal.</span>
           </span>
-          <ChevronDownIcon size={18} aria-hidden="true" />
-        </summary>
-        <p className={styles.fine}>
-          Connect unlimited apps and create up to {GIFT_MAX_BOTS} bots. Each
-          month includes an AI allowance
-          {computerHours > 0 &&
-            ` and ${computerHours} ${computerHours === 1 ? "hour" : "hours"} of cloud computer time`}
-          .
-        </p>
-      </details>
+        </AccordionTrigger>
+        <AccordionContent className={styles.panel}>
+          <p className={styles.fine}>
+            Connect unlimited apps and create up to {GIFT_MAX_BOTS} bots. Each
+            month includes an AI allowance
+            {computerHours > 0 &&
+              ` and ${computerHours} ${computerHours === 1 ? "hour" : "hours"} of cloud computer time`}
+            .
+          </p>
+        </AccordionContent>
+      </AccordionItem>
       {bots.length > 0 && (
-        <details>
-          <summary>
+        <AccordionItem value="bots">
+          <AccordionTrigger className={styles.trigger}>
             <MessagesSquareIcon size={20} aria-hidden="true" />
             <span>
               <strong>
@@ -388,23 +400,24 @@ function GiftDetails({ gift }: { gift: Open }) {
               </strong>
               <span>Try a sample task before you claim.</span>
             </span>
-            <ChevronDownIcon size={18} aria-hidden="true" />
-          </summary>
-          <ul>
-            {bots.map((bot, index) => (
-              <li key={index}>
-                <ChatAvatar seed={bot.avatar} className="size-[26px]" />
-                <div>
-                  <strong>{bot.name}</strong>
-                  <span>{bot.job}</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <GiftBotExamples bots={bots} />
-        </details>
+          </AccordionTrigger>
+          <AccordionContent className={styles.panel}>
+            <ul>
+              {bots.map((bot, index) => (
+                <li key={index}>
+                  <ChatAvatar seed={bot.avatar} className="size-[26px]" />
+                  <div>
+                    <strong>{bot.name}</strong>
+                    <span>{bot.job}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <GiftBotExamples bots={bots} />
+          </AccordionContent>
+        </AccordionItem>
       )}
-    </section>
+    </Accordion>
   )
 }
 
