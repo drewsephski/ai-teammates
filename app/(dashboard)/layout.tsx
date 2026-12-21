@@ -2,6 +2,7 @@ import { cookies } from "next/headers"
 import { auth } from "@clerk/nextjs/server"
 
 import { AppSidebar } from "@/components/app-sidebar"
+import { Snowfall } from "@/components/snowfall"
 import { SessionKeeper } from "@/components/session-keeper"
 import { ComputerResumeProvider } from "@/components/computer-resume-provider"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
@@ -29,6 +30,7 @@ export default async function DashboardLayout({
     >
       <SessionKeeper />
       <AppSidebar />
+      <Snowfall />
       <SidebarInset className="h-svh min-w-0 overflow-hidden bg-card">
         <ScrollArea className="h-full">
           <ComputerResumeProvider key={sessionId}>

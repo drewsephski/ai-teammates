@@ -24,6 +24,7 @@ import { CreateMenu } from "@/components/create-menu"
 import { ConnectorMarketplace } from "@/components/connector-marketplace"
 import { AppDownloadDialog } from "@/components/app-download-dialog"
 import { GroupChatAvatar } from "@/components/group-chat-avatar"
+import { SnowToggle } from "@/components/snowfall"
 import { SearchCommand, SearchCommandItem } from "@/components/search-command"
 import {
   Sidebar,
@@ -105,33 +106,36 @@ export async function AppSidebar() {
           <KraftyWordmark compact href="/workspace" />
           <CreateMenu bots={choices} />
         </div>
-        <SearchCommand>
-          {chats.map((chat) => {
-            const { title, teammates, preview, keywords } =
-              chatSearchContent(chat)
-            return (
-              <SearchCommandItem
-                key={chat.id}
-                href={`/chats/${chat.id}`}
-                value={chat.id}
-                keywords={keywords}
-              >
-                <SidebarChatAvatar chat={chat} />
-                <div className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="truncate">{title}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {teammates}
-                  </span>
-                  {preview && (
+        <div className="flex gap-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1">
+          <SearchCommand>
+            {chats.map((chat) => {
+              const { title, teammates, preview, keywords } =
+                chatSearchContent(chat)
+              return (
+                <SearchCommandItem
+                  key={chat.id}
+                  href={`/chats/${chat.id}`}
+                  value={chat.id}
+                  keywords={keywords}
+                >
+                  <SidebarChatAvatar chat={chat} />
+                  <div className="grid min-w-0 flex-1 gap-0.5">
+                    <span className="truncate">{title}</span>
                     <span className="truncate text-xs text-muted-foreground">
-                      {preview}
+                      {teammates}
                     </span>
-                  )}
-                </div>
-              </SearchCommandItem>
-            )
-          })}
-        </SearchCommand>
+                    {preview && (
+                      <span className="truncate text-xs text-muted-foreground">
+                        {preview}
+                      </span>
+                    )}
+                  </div>
+                </SearchCommandItem>
+              )
+            })}
+          </SearchCommand>
+          <SnowToggle />
+        </div>
         <SidebarMenu className="gap-1">
           <SidebarMenuItem>
             <SidebarNavLink href="/workspace" label="Workspace">
