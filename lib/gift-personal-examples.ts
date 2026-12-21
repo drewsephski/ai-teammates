@@ -147,6 +147,40 @@ const tasks = new Map<string, GiftTask>([
     },
   ],
   [
+    "daily occupational therapy tips and quizzes",
+    {
+      label: "OT quiz",
+      prompt: "Give me an occupational therapy tip and a practice question.",
+      reply:
+        "Start by asking what someone misses about an activity. Two people can miss the same hobby for completely different reasons.",
+      quiz: {
+        question:
+          "Sam says, “I miss baking with my granddaughter.” What would you ask first?",
+        options: [
+          {
+            text: "Which tools do you use?",
+            feedback:
+              "Tools might matter later. First, find out what Sam loves about baking together.",
+          },
+          {
+            text: "What part do you miss most?",
+            correct: true,
+            feedback:
+              "Exactly. Sam might miss teaching her a family recipe or just laughing together over the mixing bowl. That answer shapes the goal.",
+          },
+          {
+            text: "Would a simpler recipe help?",
+            feedback:
+              "A simpler recipe assumes the recipe is the problem. Ask what Sam wants to get back to doing first.",
+          },
+        ],
+      },
+      followUp: "Try it in an OT interview",
+      revised:
+        "If someone asks why you’re drawn to OT, start with a daily activity you love. Explain what makes it meaningful to you, then describe how you’d learn what matters to someone else.",
+    },
+  ],
+  [
     "daily nursing tips and quizzes",
     {
       label: "Nursing quiz",

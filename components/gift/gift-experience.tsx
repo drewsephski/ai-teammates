@@ -1,6 +1,8 @@
 "use client"
 
 import { SignOutButton } from "@clerk/nextjs"
+import { useSearchParams } from "next/navigation"
+import { useState } from "react"
 
 import { claimGift } from "@/actions/gifts"
 import type { MobilePlatform } from "@/lib/app-download"
@@ -17,11 +19,15 @@ export function GiftExperience({
   preview: GiftPreview
   account: { email: string | null } | null
   device: MobilePlatform | null
-  opened: boolean
 }) {
+  // Back can reuse the original server response. Read the current URL on
+  // mount, then let GiftStage animate the first unwrap without interruption.
+  const search = useSearchParams()
+  const [opened] = useState(search.get("opened") === "1")
   return (
     <GiftContent
       {...props}
+      opened={opened}
       token={token}
       account={
         account && {

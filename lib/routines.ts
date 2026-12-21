@@ -39,7 +39,7 @@ import { canUseAI } from "@/lib/chatgpt-policy"
 import { isChatGPTSelected } from "@/lib/chatgpt-connection"
 import { postChatMessage } from "@/lib/chat-dispatch"
 import { recordActivity } from "@/lib/notify"
-import { nursingLessonMessage } from "@/lib/nursing-lessons"
+import { giftLessonMessage } from "@/lib/gift-lessons"
 import {
   assertRoutineCapacity,
   describeSchedule,
@@ -718,8 +718,8 @@ export async function runRoutine(
     // The scheduled message displays the lesson before the model starts.
     // A tool-only reply cannot skip the tip, even on older mobile clients.
     const message =
-      "lesson" in routine.schedule && routine.schedule.lesson === "nursing"
-        ? nursingLessonMessage(routine, scheduledAt)
+      "lesson" in routine.schedule && routine.schedule.lesson
+        ? giftLessonMessage(routine.schedule.lesson, routine, scheduledAt)
         : {
             text: routineRunPrompt(
               question

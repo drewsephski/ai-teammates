@@ -106,6 +106,11 @@ function GiftReveal({
       recipientName={gift.recipientName}
       senderName={gift.senderName}
       opened={!!claimed || opened}
+      onUnwrap={() => {
+        // Back from either auth form should restore this letter without
+        // adding an extra history entry for the wrapped box.
+        window.history.replaceState(null, "", "?opened=1")
+      }}
     >
       {() =>
         claimed ? (

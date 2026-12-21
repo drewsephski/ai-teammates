@@ -15,12 +15,14 @@ export function GiftStage({
   senderName,
   opened = false,
   demo = false,
+  onUnwrap,
   children,
 }: {
   recipientName: string
   senderName: string
   opened?: boolean
   demo?: boolean
+  onUnwrap?: () => void
   children: (rewrap: () => void) => ReactNode
 }) {
   const [stage, setStage] = useState<"wrapped" | "open" | "replay">("wrapped")
@@ -31,6 +33,7 @@ export function GiftStage({
     // A soft double tap where the device supports it. iPhone has no vibration API.
     if (!reduce) navigator.vibrate?.([14, 70, 22])
     setStage("open")
+    onUnwrap?.()
   }
 
   // A return from authentication or an existing claim skips the animation.

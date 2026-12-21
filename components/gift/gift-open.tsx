@@ -1,12 +1,14 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
+import { startTransition, useEffect, useState } from "react"
 
 import { BotMark } from "@/components/landing/bot/bot-mark"
 import styles from "./gift.module.css"
 
 // The QR/NFC signature never goes in a request URL, even on the auth round trip.
 export function GiftOpen({ id }: { id: string }) {
+  const router = useRouter()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
@@ -20,20 +22,23 @@ export function GiftOpen({ id }: { id: string }) {
           body: signature,
           signal: controller.signal,
         })
+        if (controller.signal.aborted) return
         if (!response.ok) return setFailed(true)
-        window.history.replaceState(
-          window.history.state,
-          "",
-          window.location.pathname
-        )
-        window.location.reload()
+        window.history.replaceState(null, "", window.location.pathname)
+        // Re-read the HttpOnly cookie without unloading Clerk mid-startup.
+        // A valid cookie replaces this component with GiftExperience. Only
+        // show the fallback if the browser blocked the cookie and we remain.
+        startTransition(() => {
+          router.refresh()
+          setFailed(true)
+        })
       } catch {
         if (!controller.signal.aborted) setFailed(true)
       }
     }
     void open()
     return () => controller.abort()
-  }, [id])
+  }, [id, router])
   return (
     <main className={styles.stage}>
       <div className={styles.opening}>

@@ -1,8 +1,6 @@
-import { zonedParts } from "@/lib/routine-policy"
-
 // Indexed by local weekday, Sunday first. Keep each tip useful on its own,
 // even when the recipient doesn't have time to answer the question.
-const curriculum = [
+export const nursingCurriculum = [
   {
     topic: "Learning from feedback",
     tips: [
@@ -95,34 +93,3 @@ const curriculum = [
     ],
   },
 ] as const
-
-export function nursingLesson(at: Date, timezone: string) {
-  const { year, month, day, weekday } = zonedParts(at, timezone)
-  const { topic, tips } = curriculum[weekday]
-  // Count local calendar weeks from a Sunday, independent of DST and retries.
-  const week = Math.floor(
-    (Date.UTC(year, month - 1, day) - Date.UTC(1970, 0, 4)) / (7 * 86_400_000)
-  )
-  const tip = tips[((week % tips.length) + tips.length) % tips.length]
-  const label = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    weekday: "long",
-  }).format(at)
-  return { topic, tip, displayPrompt: `${label} · ${topic}\n\n${tip}` }
-}
-
-export function nursingLessonMessage(
-  routine: { title: string; prompt: string; timezone: string },
-  scheduledAt: Date
-) {
-  const { topic, displayPrompt } = nursingLesson(scheduledAt, routine.timezone)
-  return {
-    displayPrompt,
-    text: [
-      `Scheduled routine "${routine.title}". The learner already sees today’s tip above your card:`,
-      displayPrompt,
-      routine.prompt,
-      `Test only this habit in a new fictional scenario about ${topic}. Call askUser directly with one question and exactly three short, distinct choices. Don’t repeat the tip or reveal the answer. Wait for the learner’s reply.`,
-    ].join("\n\n"),
-  }
-}

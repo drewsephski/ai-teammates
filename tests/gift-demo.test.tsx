@@ -4,6 +4,10 @@ import type { GiftPreview } from "@/services/gifts"
 import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import {
+  AppRouterContext,
+  type AppRouterInstance,
+} from "next/dist/shared/lib/app-router-context.shared-runtime"
 
 Object.assign(window, {
   matchMedia: () => ({
@@ -28,7 +32,10 @@ const { androidDownloadPath, iosAppStoreUrl } =
   await import("../lib/app-download")
 const { default: GiftDemoPage } = await import("../app/gift/demo/page")
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  window.history.replaceState(null, "", "/")
+})
 
 test("the public gift can be unwrapped repeatedly without sign-in or redemption", async () => {
   const view = render(<GiftDemoPage />)
@@ -140,6 +147,7 @@ test("the demo keeps the prompt available when clipboard access is blocked", asy
 })
 
 const { GiftContent } = await import("../components/gift/gift-content")
+const { GiftOpen } = await import("../components/gift/gift-open")
 const props = {
   token: "gift_abcdefghijklmnop",
   preview: {
@@ -174,11 +182,46 @@ function assertNoDownloads(view: ReturnType<typeof render>) {
   )
 }
 
+test("a gift scan removes the fragment before refreshing and handles a blocked cookie", async (t) => {
+  const path = `/gift/${props.token}`
+  const signature = "a".repeat(22)
+  window.history.replaceState(null, "", `${path}#${signature}`)
+  const requests = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status: 204 })
+  )
+  const refreshed: string[] = []
+  const router = {
+    refresh: () => refreshed.push(window.location.href),
+  } as unknown as AppRouterInstance
+  // A blocked cookie leaves GiftOpen mounted after the refresh.
+  const view = render(
+    <AppRouterContext.Provider value={router}>
+      <GiftOpen id={props.token} />
+    </AppRouterContext.Provider>
+  )
+  await view.findByText(/Couldn't open this gift/)
+  assert.deepEqual(refreshed, [new URL(path, window.location.origin).href])
+  assert.equal(requests.mock.callCount(), 1)
+  const [url, init] = requests.mock.calls[0].arguments
+  assert.equal(url, `${path}/open`)
+  assert.equal(init?.method, "POST")
+  assert.equal(init?.body, signature)
+})
+
 test("unwrapping a real gift offers sign-in before downloads and returns to the opened gift", () => {
+  const path = `/gift/${props.token}`
+  window.history.replaceState(null, "", path)
+  const historyLength = window.history.length
   const view = render(<GiftContent {...props} opened={false} />)
+  assert.equal(window.location.search, "")
   assert.ok(view.getByRole("heading", { name: "A gift for Riley" }))
   assert.equal(view.queryByRole("link"), null)
   fireEvent.click(view.getByRole("button", { name: "Unwrap your gift" }))
+  assert.equal(window.history.length, historyLength)
+  assert.equal(window.location.pathname, path)
+  assert.equal(window.location.search, "?opened=1")
   assert.ok(view.getByText(props.preview.message))
   // The sample task leads the letter, before any accordion is opened.
   const samples = view.getByRole("region", { name: "Try Ari before you claim" })
@@ -569,12 +612,12 @@ test("gift samples switch between the recipient’s bots and copy only the activ
   }
 })
 
-test("a nursing gift opens on a playable quiz without claiming or contacting a bot", () => {
+test("an occupational therapy gift opens on a playable quiz without claiming or contacting a bot", () => {
   const bots = [
     {
       name: "Flo",
       avatar: "blob:tablet:1",
-      job: "daily nursing tips and quizzes",
+      job: "daily occupational therapy tips and quizzes",
     },
     {
       name: "Tags",
@@ -608,22 +651,22 @@ test("a nursing gift opens on a playable quiz without claiming or contacting a b
   fireEvent.click(view.getByText("Meet your 4 bots"))
   assert.equal(view.queryByRole("combobox"), null)
   const flo = view.getByRole("button", {
-    name: "Nursing quiz with Flo",
+    name: "OT quiz with Flo",
     pressed: true,
   })
   const tags = view.getByRole("button", { name: "Thrift hunt with Tags" })
   const mochi = view.getByRole("button", { name: "Cat headlines with Mochi" })
   const pip = view.getByRole("button", { name: "Family debate with Pip" })
   const question = view.getByRole("group", {
-    name: /Which question uses teach-back/,
+    name: /What would you ask first/,
   })
   const options = question.querySelectorAll("button")
   assert.equal(options.length, 3)
   assert.equal(question.querySelector('[role="status"]'), null)
   fireEvent.click(options[0])
-  assert.ok(view.getByText(/A yes can hide confusion/))
+  assert.ok(view.getByText(/Tools might matter later/))
   fireEvent.click(options[1])
-  assert.ok(view.getByText(/Exactly\. Hearing the plan/))
+  assert.ok(view.getByText(/Exactly\. Sam might miss/))
   assert.equal(options[0].getAttribute("aria-pressed"), "false")
   assert.equal(options[1].getAttribute("aria-pressed"), "true")
   const team = view.getByRole("button", { name: /Meet your 4 bots/ })
@@ -632,16 +675,16 @@ test("a nursing gift opens on a playable quiz without claiming or contacting a b
   fireEvent.click(team)
   assert.equal(
     view.getByRole("button", {
-      name: "How will you book the visit?",
+      name: "What part do you miss most?",
       pressed: true,
     }),
     options[1]
   )
-  assert.ok(view.getByText(/Exactly\. Hearing the plan/))
+  assert.ok(view.getByText(/Exactly\. Sam might miss/))
   fireEvent.click(options[2])
-  assert.ok(view.getByText(/That offers help/))
+  assert.ok(view.getByText(/A simpler recipe assumes/))
   fireEvent.click(tags)
-  assert.equal(view.queryByText(/teach-back/), null)
+  assert.equal(view.queryByText(/I miss baking/), null)
   fireEvent.click(mochi)
   assert.ok(view.getByText(/Satire/))
   fireEvent.click(pip)

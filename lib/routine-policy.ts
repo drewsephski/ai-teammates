@@ -44,7 +44,7 @@ export const dailyScheduleSchema = z.object({
 // Gift content stays out of the agent's tools and ordinary creation API.
 export const giftScheduleSchema = dailyScheduleSchema
   .extend({
-    lesson: z.literal("nursing").optional(),
+    lesson: z.enum(["nursing", "occupational-therapy"]).optional(),
     series: z
       .object({
         start: z.iso.date(),

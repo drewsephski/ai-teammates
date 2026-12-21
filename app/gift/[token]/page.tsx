@@ -21,14 +21,14 @@ export const metadata: Metadata = {
 
 export default async function GiftPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ token: string }>
-  searchParams: Promise<{ opened?: string }>
 }) {
-  const [{ token }, { opened }, { userId }, requestHeaders] = await Promise.all(
-    [params, searchParams, auth(), headers()]
-  )
+  const [{ token }, { userId }, requestHeaders] = await Promise.all([
+    params,
+    auth(),
+    headers(),
+  ])
   const signed = giftRequestToken(
     token,
     (await cookies()).get(giftCookie)?.value
@@ -47,6 +47,7 @@ export default async function GiftPage({
   return (
     <div className={`${styles.landing} ${giftStyles.page}`}>
       <GiftExperience
+        key={token}
         token={token}
         preview={preview}
         account={
@@ -57,8 +58,6 @@ export default async function GiftPage({
             : null
         }
         device={detectMobilePlatform(requestHeaders.get("user-agent"))}
-        // Back from sign-in: the box was already opened
-        opened={opened === "1"}
       />
     </div>
   )
