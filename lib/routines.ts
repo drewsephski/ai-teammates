@@ -39,6 +39,7 @@ import { canUseAI } from "@/lib/chatgpt-policy"
 import { isChatGPTSelected } from "@/lib/chatgpt-connection"
 import { postChatMessage } from "@/lib/chat-dispatch"
 import { recordActivity } from "@/lib/notify"
+import { nursingLessonMessage } from "@/lib/nursing-lessons"
 import {
   assertRoutineCapacity,
   describeSchedule,
@@ -79,7 +80,7 @@ export type PublicRoutine = Omit<Routine, Internal> & { description: string }
 
 export function publicRoutine(row: Routine): PublicRoutine {
   const routine: Partial<Routine> = { ...row }
-  if ("series" in row.schedule && row.schedule.series) {
+  if (row.schedule.kind === "daily") {
     const { kind, time, days } = row.schedule
     routine.schedule = { kind, time, days }
   }
@@ -328,13 +329,14 @@ export async function updateRoutine(
   if (current.schedule.kind === "event" || patch.schedule?.kind === "event")
     return updateEventRoutine(current, patch, options)
   const timezone = patch.timezone ?? current.timezone
-  // A time edit from a client that only knows daily schedules must not
-  // silently turn a finite series into an endless, questionless routine.
+  // Preserve gift content on time edits from clients that only know daily schedules.
   const schedule =
-    patch.schedule && "series" in current.schedule && current.schedule.series
+    patch.schedule &&
+    ("series" in current.schedule || "lesson" in current.schedule)
       ? giftScheduleSchema.parse({
           ...patch.schedule,
           series: current.schedule.series,
+          lesson: current.schedule.lesson,
         })
       : (patch.schedule ?? current.schedule)
   const merged = {
@@ -713,23 +715,28 @@ export async function runRoutine(
     ])
 
   try {
+    // The scheduled message displays the lesson before the model starts.
+    // A tool-only reply cannot skip the tip, even on older mobile clients.
+    const message =
+      "lesson" in routine.schedule && routine.schedule.lesson === "nursing"
+        ? nursingLessonMessage(routine, scheduledAt)
+        : {
+            text: routineRunPrompt(
+              question
+                ? {
+                    title: routine.title,
+                    prompt: `${routine.prompt}\n\nThis week's question, already shown in the chat:\n${question}`,
+                  }
+                : routine,
+              event
+            ),
+            displayPrompt: question
+              ? `${routine.title}\n\n${question}`
+              : `Routine: ${routine.title}`,
+          }
     await deps.post(
       routine.chatId,
-      {
-        id: messageId,
-        text: routineRunPrompt(
-          question
-            ? {
-                title: routine.title,
-                prompt: `${routine.prompt}\n\nThis week's question, already shown in the chat:\n${question}`,
-              }
-            : routine,
-          event
-        ),
-        displayPrompt: question
-          ? `${routine.title}\n\n${question}`
-          : `Routine: ${routine.title}`,
-      },
+      { id: messageId, ...message },
       { botId: routine.botId }
     )
   } catch (error) {

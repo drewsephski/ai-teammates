@@ -41,10 +41,10 @@ export const dailyScheduleSchema = z.object({
     .transform((days) => [...new Set(days)].sort()),
 })
 
-// An imported gift can include a finite series. Keep the questions out of
-// the agent's tool input schema and the ordinary routine creation API.
+// Gift content stays out of the agent's tools and ordinary creation API.
 export const giftScheduleSchema = dailyScheduleSchema
   .extend({
+    lesson: z.literal("nursing").optional(),
     series: z
       .object({
         start: z.iso.date(),
@@ -60,6 +60,10 @@ export const giftScheduleSchema = dailyScheduleSchema
       )
       .optional(),
   })
+  .refine(
+    ({ lesson, series }) => !(lesson && series),
+    "Choose a daily lesson or a weekly series."
+  )
   .refine(
     ({ series, days }) =>
       !series ||

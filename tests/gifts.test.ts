@@ -1041,3 +1041,55 @@ test("weekly questions follow shared calendar dates across late claims, DST and 
   }
   assert.deepEqual(posts, Array(2).fill("Sunday discussion\n\nTwo?"))
 })
+
+test("a claimed nursing lesson posts its local tip before the quiz even after a time edit", async () => {
+  const { runRoutine, updateRoutine } = await import("../lib/routines")
+  const { nursingLesson } = await import("../lib/nursing-lessons")
+  const owner = "nursing-lesson"
+  const routine = {
+    title: "Two minutes",
+    prompt: "Ask one question.",
+    schedule: {
+      kind: "daily" as const,
+      time: "08:00",
+      days: [0, 1, 2, 3, 4, 5, 6],
+      lesson: "nursing" as const,
+    },
+  }
+  const { token } = await create({ bots: [{ ...draft.bots[0], routine }] })
+  assert.ok(
+    (await service.claimGift(owner, token, { ...deps, routineChoice })).ok
+  )
+  const read = async () =>
+    (await db.select().from(routines).where(eq(routines.userId, owner)))[0]
+  const initial = await read()
+  const edited = await updateRoutine(owner, initial.id, {
+    schedule: { kind: "daily", days: [1, 2], time: "09:00" },
+  })
+  assert.deepEqual(edited.schedule, {
+    kind: "daily",
+    days: [1, 2],
+    time: "09:00",
+  })
+  const row = await read()
+  const due = new Date("2026-12-21T15:00Z")
+  const { displayPrompt } = nursingLesson(due, routineChoice.timezone)
+  const posted: string[] = []
+  assert.equal(
+    await runRoutine(row, due, {
+      check: async () => undefined,
+      post: async (_chat, message) => {
+        posted.push(message.displayPrompt!)
+        assert.ok(message.text.includes(displayPrompt))
+        assert.ok(message.text.includes(routine.prompt))
+        assert.match(message.text, /askUser.*three/)
+        assert.doesNotMatch(
+          message.text,
+          /Patient communication|finish with a short report/
+        )
+      },
+    }),
+    "started"
+  )
+  assert.deepEqual(posted, [displayPrompt])
+})
