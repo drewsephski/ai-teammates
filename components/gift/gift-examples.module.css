@@ -65,7 +65,7 @@
   font-weight: 450;
 }
 
-.examples button:not(.emailCard *),
+.examples button:where(:not(.emailCard *)),
 .author {
   display: flex;
   align-items: center;
@@ -74,7 +74,7 @@
   line-height: 1.25;
 }
 
-.examples button:not(.emailCard *) {
+.examples button:where(:not(.emailCard *)) {
   justify-content: center;
   min-height: 44px;
   cursor: pointer;
@@ -87,6 +87,15 @@
   padding: 10px 4px;
   border-radius: 14px;
   text-wrap: balance;
+}
+
+.jobs:has(button:nth-of-type(4)) button {
+  padding-inline: 1px;
+}
+
+.jobs:has(button:nth-of-type(4)) button > span:last-of-type {
+  max-width: min(100%, 4.8em);
+  overflow-wrap: anywhere;
 }
 
 .typing {
@@ -212,6 +221,40 @@
   font-weight: 600;
 }
 
+.quiz {
+  min-width: 0;
+  margin-top: 14px;
+}
+
+.quiz legend {
+  font-weight: 600;
+}
+
+.quiz button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 10px 12px;
+  margin-top: 8px;
+  border-radius: 12px;
+  border: 1px solid #fff5e838;
+  text-align: left;
+  background: #fff5e810;
+}
+
+.quiz button[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: #ffd29c29;
+}
+
+.quiz svg {
+  flex-shrink: 0;
+  color: var(--gold);
+}
+
+.quiz p {
+  margin-top: 12px;
+}
+
 .controls {
   display: flex;
   flex-wrap: wrap;
@@ -247,6 +290,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .quiz button[aria-pressed="false"]:hover,
   .jobs button[aria-pressed="false"]:hover {
     background: #fff5e820;
   }
@@ -263,7 +307,7 @@
   .exchange {
     min-height: calc(8lh + 64px);
   }
-  .examples button:not(.emailCard *) {
+  .examples button:where(:not(.emailCard *)) {
     font-size: 13px;
   }
   .preview {

@@ -147,6 +147,40 @@ const tasks = new Map<string, GiftTask>([
     },
   ],
   [
+    "daily nursing tips and quizzes",
+    {
+      label: "Nursing quiz",
+      prompt: "Give me a nursing tip and one multiple-choice question.",
+      reply:
+        "When you explain a next step, put the responsibility on yourself. Try opening with “I want to make sure I explained that clearly.”",
+      quiz: {
+        question:
+          "You’ve just explained how to book a follow-up visit. Which question uses teach-back?",
+        options: [
+          {
+            text: "Does that all make sense?",
+            feedback:
+              "A yes can hide confusion. Try “How will you book the visit?” so you can hear the plan in their own words.",
+          },
+          {
+            text: "How will you book the visit?",
+            correct: true,
+            feedback:
+              "Exactly. Hearing the plan in their own words helps you spot anything you need to explain again.",
+          },
+          {
+            text: "Would you like me to go over it again?",
+            feedback:
+              "That offers help, but you still don’t know what came across. Try “How will you book the visit?” and listen for any missing steps.",
+          },
+        ],
+      },
+      followUp: "Try it in an interview",
+      revised:
+        "If an interviewer asks how you check understanding, try “I ask the person to walk me through the next step in their own words. If I missed something, I explain it a different way and check again.”",
+    },
+  ],
+  [
     "first nursing job prep",
     {
       label: "Interview prep",

@@ -25,6 +25,23 @@ test("tool search instructions require both the pilot and available social reade
   assert.match(instructions(true, true), /searchResearchTools.*next step/)
 })
 
+test("requested quizzes use a question card and wait for the learner, including on a schedule", () => {
+  const instructions = buildChatInstructions(
+    { ...bot, setupComplete: true, job: "daily nursing tips and quizzes" },
+    undefined,
+    false
+  )
+  assert.match(
+    instructions,
+    /routine explicitly requests an interactive multiple-choice quiz/
+  )
+  assert.match(
+    instructions,
+    /call askUser with one question and the choices in options/
+  )
+  assert.match(instructions, /Wait for the person's answer before revealing/)
+})
+
 test("every bot confirms decisions and consequential tool outcomes in chat", () => {
   for (const setupComplete of [true, false]) {
     const instructions = buildChatInstructions(

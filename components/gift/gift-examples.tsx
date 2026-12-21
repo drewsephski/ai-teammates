@@ -80,6 +80,7 @@ export function GiftExamples({
     reply.play()
   }
   const card = revised ? example.revisedCard : example.card
+  const quiz = revised ? undefined : example.quiz
   const icons = !!example.icon
   return (
     <section
@@ -91,7 +92,7 @@ export function GiftExamples({
         <header>
           <h2 id={heading}>{title}</h2>
           <p>
-            {examples.length > 3
+            {examples.length > 4
               ? "Choose a task to see a sample reply."
               : examples.length > 1
                 ? "Tap a task to see a sample reply."
@@ -99,7 +100,7 @@ export function GiftExamples({
           </p>
         </header>
       )}
-      {examples.length > 3 ? (
+      {examples.length > 4 ? (
         <select
           aria-label="Choose a task"
           value={active}
@@ -167,9 +168,10 @@ export function GiftExamples({
             <p className={styles.reply}>
               {revised ? example.revised : example.reply}
             </p>
-            {card && (
+            {(card || quiz) && (
               <div className={styles.cardSlot}>
-                <GiftSampleCard card={card} name={example.name} />
+                {card && <GiftSampleCard card={card} name={example.name} />}
+                {quiz && <SampleQuiz quiz={quiz} />}
               </div>
             )}
           </div>
@@ -187,6 +189,31 @@ export function GiftExamples({
         </div>
       </div>
     </section>
+  )
+}
+
+function SampleQuiz({ quiz }: { quiz: NonNullable<GiftTask["quiz"]> }) {
+  const [answer, setAnswer] = useState<number>()
+  return (
+    <fieldset className={styles.quiz}>
+      <legend>{quiz.question}</legend>
+      {quiz.options.map(({ text, correct }, index) => (
+        <button
+          key={text}
+          type="button"
+          aria-pressed={answer === index}
+          onClick={() => setAnswer(index)}
+        >
+          {text}
+          {answer !== undefined && correct && (
+            <Check size={18} aria-hidden="true" />
+          )}
+        </button>
+      ))}
+      {answer !== undefined && (
+        <p role="status">{quiz.options[answer].feedback}</p>
+      )}
+    </fieldset>
   )
 }
 
