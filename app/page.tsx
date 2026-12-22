@@ -109,7 +109,7 @@ export default async function LandingPage() {
           aria-labelledby="hero-title"
         >
           <Link
-            href={workspaceHref}
+            href={startHref}
             prefetch={false}
             className={styles.announcement}
           >
