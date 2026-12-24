@@ -266,6 +266,66 @@ const tasks = new Map<string, GiftTask>([
         "Which character takes the bigger risk? Pick one line from the book that backs you up. Say why in your own words and you’ve got the start of a paragraph.",
     },
   ],
+  [
+    "cobol, jcl and sql code review",
+    {
+      label: "Decode COBOL",
+      prompt:
+        "This field is PIC S9(5)V99 COMP-3 and the raw hex is 12 34 56 7D. What’s the value?",
+      reply:
+        "It’s −12,345.67. Packed decimal fits two digits in each byte. The D at the end makes it negative, and the V puts the decimal point before the last two digits.",
+      followUp: "Which Postgres type fits?",
+      revised:
+        "Use numeric(7,2). That’s seven digits with two after the decimal, and nothing gets rounded. Unpack the field before any EBCDIC to ASCII step, because translating those bytes as text would scramble the number.",
+    },
+  ],
+  [
+    "data analysis and migration checks",
+    {
+      label: "Find lost rows",
+      prompt:
+        "The source has 1,204,118 records. Postgres has 1,204,096 rows and the load log shows no errors. Where did 22 go?",
+      reply:
+        "Check for keys that became identical after conversion, like two that differed only in padding. If the load skips conflicts, the second one disappears without an error.",
+      followUp: "Write the check",
+      revised:
+        "Run this on the staging table. SELECT trim(id), count(*) - 1 AS extra FROM staging GROUP BY 1 HAVING count(*) > 1. If the extras add up to 22, you’ve found them.",
+    },
+  ],
+  [
+    "cloud data tutor, ten minutes a week",
+    {
+      label: "Postgres quiz",
+      prompt: "Give me a quick Postgres lesson and one question.",
+      reply:
+        "COPY beats a long run of INSERTs when you’re filling a new table. When you build the indexes matters too.",
+      quiz: {
+        question:
+          "You’re bulk loading a new Postgres table that needs four indexes. What’s usually fastest?",
+        options: [
+          {
+            text: "Create the indexes, then COPY",
+            feedback:
+              "That works, but every row has to update four indexes as it lands. Try loading the table first.",
+          },
+          {
+            text: "COPY, then create the indexes",
+            correct: true,
+            feedback:
+              "Exactly. Postgres builds each index once from the finished table. Run ANALYZE afterward so the query planner knows what’s in there.",
+          },
+          {
+            text: "INSERT and commit each row",
+            feedback:
+              "Committing every row adds work a million times over. COPY loads them all in one command.",
+          },
+        ],
+      },
+      followUp: "Explain it to a client",
+      revised:
+        "“We load everything first, then build the indexes once. It’s like alphabetizing a bookshelf after all the books have arrived.”",
+    },
+  ],
 ])
 
 export function personalGiftTask(job: string) {

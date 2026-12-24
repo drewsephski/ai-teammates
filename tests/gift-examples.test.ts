@@ -53,7 +53,7 @@ test("specific tasks win over broad descriptions, with a personalized fallback",
   assert.match(samples[2].revised, /Stained glass workshop/)
 })
 
-test("all 15 personal jobs have distinct, relevant samples even with shared routines", () => {
+test("all personal jobs have distinct, relevant samples even with shared routines", () => {
   const cases = [
     ["news over coffee", "Morning paper", /rail line/, /quieter trains/],
     ["shopping and lunch with friends", "Plan lunch", /two shops/, /Who’s in/],
@@ -84,6 +84,24 @@ test("all 15 personal jobs have distinct, relevant samples even with shared rout
       "Start homework",
       /five-minute timer/,
       /paragraph/,
+    ],
+    [
+      "COBOL, JCL and SQL code review",
+      "Decode COBOL",
+      /12,345\.67/,
+      /numeric\(7,2\)/,
+    ],
+    [
+      "Data analysis and migration checks",
+      "Find lost rows",
+      /identical after conversion/,
+      /HAVING count/,
+    ],
+    [
+      "Cloud data tutor, ten minutes a week",
+      "Postgres quiz",
+      /COPY/,
+      /bookshelf/,
     ],
   ] as const
   const bots = cases.map(([job], index) => ({
