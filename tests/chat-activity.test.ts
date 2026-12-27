@@ -42,7 +42,12 @@ test("activity waits for this turn's receipt and never animates previous replies
   assert.equal(chatActivity([previous, user], "ready", options).state, "idle")
   assert.equal(
     chatActivity([], "ready", { ...options, setup: true }).state,
-    "thinking"
+    "queued"
+  )
+  assert.equal(
+    chatActivity([user], "ready", { ...options, setup: true, seen: new Set() })
+      .state,
+    "queued"
   )
   assert.equal(
     chatActivity([], "error", { ...options, setup: true }).state,

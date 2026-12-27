@@ -19,10 +19,8 @@ export function isChatThinking(
         return part.type !== "dynamic-tool" && isToolUIPart(part)
       })
   )
-  const waiting =
-    status === "submitted" ||
-    status === "streaming" ||
-    (setup && messages.length === 0 && status !== "error")
+  if (setup && messages.length === 0) return false
+  const waiting = status === "submitted" || status === "streaming"
   // A submitted turn is still waiting to be read. Thinking starts only after
   // the agent acknowledges this specific prompt, never a previous one.
   const acknowledged = latestUser === -1 || seen.has(messages[latestUser].id)

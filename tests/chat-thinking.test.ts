@@ -19,8 +19,9 @@ const user: UIMessage = {
   parts: [{ type: "text", text: "Next question" }],
 }
 
-test("setup shows thinking immediately, but submitted prompts wait for Seen", () => {
-  assert.equal(isChatThinking([], "ready", true, unseen), true)
+test("setup waits for output and submitted prompts wait for Seen", () => {
+  assert.equal(isChatThinking([], "ready", true, unseen), false)
+  assert.equal(isChatThinking([], "streaming", true, unseen), false)
   assert.equal(isChatThinking([], "ready", false, unseen), false)
   assert.equal(
     isChatThinking([previous, user], "submitted", false, unseen),

@@ -83,7 +83,9 @@ import { resumeAfterWake } from "@/hooks/app-connection-channel"
 import { useResumeChatStream } from "@/hooks/use-resume-chat-stream"
 import { useApprovalConfirmation } from "@/hooks/use-approval-confirmation"
 import { useComputerResumeConfirmation } from "@/components/computer-resume-provider"
-import { navigationChatTransport } from "@/lib/chat-transport"
+import { observeBoundary } from "@/lib/turn-handoff"
+import { ReplyUnconfirmed } from "@/lib/reply-recovery"
+import { navigationChatTransport, requestChatStop } from "@/lib/chat-transport"
 import type { ChatUIMessage } from "@/lib/sandbox-tools"
 import type { chatAgent } from "@/trigger/chat"
 
@@ -156,6 +158,7 @@ function Chat({
         return
       const inputSeq = Number(event.sessionInEventId)
       if (!Number.isSafeInteger(inputSeq) || inputSeq < 0) return
+      observeBoundary(transport, event.chatId, inputSeq)
       setCompletedTurn((previous) => ({
         chatId: event.chatId,
         inputSeq:
@@ -178,7 +181,7 @@ function Chat({
       signedIn(() => loadTranscript(params)),
     [signedIn]
   )
-  const { messages, isLoading, error } = useChatSession({
+  const { messages, isLoading, error, setupStopped } = useChatSession({
     chatId,
     transport,
     loadTranscript: loadSignedInTranscript,
@@ -211,7 +214,7 @@ function Chat({
       chatId={chatId}
       name={name}
       bots={bots}
-      setup={setup}
+      setup={setup && !setupStopped}
       botId={botId}
       directBot={directBot}
       mentionBots={mentionBots}
@@ -262,12 +265,14 @@ function ChatMessages({
     [directBot, bots, mentionBots]
   )
   const fallbackBotId = directBotId ?? bots[0]?.id
+  const signedIn = useSignedInAction()
   const chatTransport = useMemo(
     () => navigationChatTransport(transport),
     [transport]
   )
   const {
     messages,
+    setMessages,
     sendMessage,
     resumeStream,
     status,
@@ -334,6 +339,15 @@ function ChatMessages({
     },
     // The agent refuses a turn once the period's allowance is spent
     onError: (cause) => {
+      if (cause instanceof ReplyUnconfirmed) {
+        setCompletion(undefined)
+        toast.add({
+          type: "error",
+          title: "Couldn't confirm the reply",
+          description: cause.message,
+        })
+        return
+      }
       const error = safeChatStreamError(cause)
       setCompletion(undefined)
       if (error.message === USAGE_LIMIT_ERROR) return showUsageLimit("ai")
@@ -377,6 +391,14 @@ function ChatMessages({
       })
     },
   })
+  useEffect(
+    () =>
+      chatTransport.attachRecovery(
+        (id) => signedIn(() => loadTranscript({ chatId: id })),
+        setMessages
+      ),
+    [chatTransport, signedIn, setMessages]
+  )
   useResumeChatStream({
     chatId,
     initialMessages,
@@ -517,21 +539,22 @@ function ChatMessages({
     if (desktop && !(await desktop.finishLogin(questionId))) return false
     return answerQuestion(questionId, answer, mentions)
   }
-  function stop() {
+  async function stop() {
     setCompletion(undefined)
     setSetupStopped(true)
-    stopLocal()
-    transport.stopGeneration(chatId).catch(() =>
-      toast.add({
-        type: "error",
-        title: "Couldn't stop the reply",
-        description: "Try stopping again.",
-      })
+    void stopLocal()
+    const notice = await requestChatStop(
+      transport,
+      chatId,
+      activity.state === "queued"
     )
+    if (notice) toast.add(notice)
   }
 
   function handleSubmit(message: PromptInputMessage, mentions: BotMention[]) {
-    if (!message.text.trim()) return false
+    // Enter submits the form even when Stop replaces the submit button.
+    // Returning false keeps the draft while the active reply settles.
+    if (busy || !message.text.trim()) return false
     // Throwing keeps the draft in the input
     if (!checkPlan("bots")) throw new Error("Upgrade required")
     setCompletion(undefined)
@@ -744,7 +767,7 @@ function ChatMessages({
             />
           )}
           <ChatComposer
-            disabled={dictationBusy}
+            disabled={dictationBusy || busy}
             onSubmit={handleSubmit}
             bots={mentionBots}
             memberIds={identities.map((bot) => bot.id)}

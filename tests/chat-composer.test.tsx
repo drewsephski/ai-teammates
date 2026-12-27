@@ -370,3 +370,36 @@ test("ordinary text paste remains a native edit and text sends without files", a
   assert.equal(sent, "Pasted text")
   assert.equal(notices.mock.callCount(), 0)
 })
+
+test("Enter while Stop owns the composer preserves the next draft without submitting", async () => {
+  const submit = mock.fn(() => true)
+  function Composer({ busy }: { busy: boolean }) {
+    const inputRef = useRef<HTMLTextAreaElement>(null)
+    return (
+      <PromptInputProvider>
+        <ChatComposer
+          bots={bots}
+          memberIds={[]}
+          placeholder="Message"
+          inputRef={inputRef}
+          disabled={busy}
+          onSubmit={submit}
+        >
+          {busy ? (
+            <button type="button">Stop</button>
+          ) : (
+            <button type="submit">Send</button>
+          )}
+        </ChatComposer>
+      </PromptInputProvider>
+    )
+  }
+  const view = render(<Composer busy />)
+  const input = type(view, "My next message")
+  await act(async () => fireEvent.keyDown(input, { key: "Enter" }))
+  assert.equal(submit.mock.callCount(), 0)
+  assert.equal(input.value, "My next message")
+  view.rerender(<Composer busy={false} />)
+  await act(async () => fireEvent.keyDown(input, { key: "Enter" }))
+  assert.equal(submit.mock.callCount(), 1)
+})

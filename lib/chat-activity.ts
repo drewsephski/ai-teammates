@@ -107,10 +107,11 @@ export function chatActivity(
   )
     return { ...identity, state: "waiting" }
 
-  const busy =
-    status === "submitted" ||
-    status === "streaming" ||
-    (setup && latestUser === -1 && messages.length === 0)
+  // Preloading subscribes before a worker has even started. A restored
+  // prompt may also be the only visible message until the first output.
+  if (setup && messages.every((message) => message.role === "user"))
+    return { ...identity, state: "queued" }
+  const busy = status === "submitted" || status === "streaming"
   if (!busy) return { ...identity, state: "idle" }
   const evidence = parts.some(
     (part) =>
